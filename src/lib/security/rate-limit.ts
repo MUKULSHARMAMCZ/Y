@@ -1,0 +1,93 @@
+export interface RateLimitPolicy {
+  limit: number;
+  windowMs: number;
+}
+
+export interface RateLimitResult {
+  allowed: boolean;
+  remaining: number;
+  resetAt: number;
+  retryAfterSeconds: number;
+}
+
+export const RATE_LIMIT_POLICIES = {
+  WALLET_CHALLENGE: { limit: 20, windowMs: 5 * 60 * 1000 },
+  WALLET_VERIFY: { limit: 20, windowMs: 5 * 60 * 1000 },
+  WALLET_REGISTER: { limit: 10, windowMs: 10 * 60 * 1000 },
+  POST_CREATE: { limit: 30, windowMs: 5 * 60 * 1000 },
+  SEARCH: { limit: 60, windowMs: 60 * 1000 },
+  REPORT_SUBMIT: { limit: 15, windowMs: 10 * 60 * 1000 },
+  MEDIA_UPLOAD: { limit: 20, windowMs: 10 * 60 * 1000 },
+  GENERAL_MUTATION: { limit: 120, windowMs: 60 * 1000 },
+} as const;
+
+interface Bucket {
+  count: number;
+  resetAt: number;
+}
+
+declare global {
+  var _projectyRateLimits: Map<string, Bucket> | undefined;
+}
+
+function getStore(): Map<string, Bucket> {
+  if (!global._projectyRateLimits) {
+    global._projectyRateLimits = new Map<string, Bucket>();
+  }
+  return global._projectyRateLimits;
+}
+
+export function checkRateLimit(
+  key: string,
+  policy: RateLimitPolicy,
+  now = Date.now()
+): RateLimitResult {
+  const store = getStore();
+  const existing = store.get(key);
+
+  if (!existing || existing.resetAt <= now) {
+    const resetAt = now + policy.windowMs;
+    store.set(key, { count: 1, resetAt });
+    return {
+      allowed: true,
+      remaining: Math.max(0, policy.limit - 1),
+      resetAt,
+      retryAfterSeconds: 0,
+    };
+  }
+
+  if (existing.count >= policy.limit) {
+    const retryAfterSeconds = Math.max(
+      1,
+      Math.ceil((existing.resetAt - now) / 1000)
+    );
+    return {
+      allowed: false,
+      remaining: 0,
+      resetAt: existing.resetAt,
+      retryAfterSeconds,
+    };
+  }
+
+  existing.count += 1;
+  store.set(key, existing);
+  return {
+    allowed: true,
+    remaining: Math.max(0, policy.limit - existing.count),
+    resetAt: existing.resetAt,
+    retryAfterSeconds: 0,
+  };
+}
+
+export function resetRateLimits(prefix?: string): void {
+  const store = getStore();
+  if (!prefix) {
+    store.clear();
+    return;
+  }
+  for (const key of store.keys()) {
+    if (key.startsWith(prefix)) {
+      store.delete(key);
+    }
+  }
+}
