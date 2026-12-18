@@ -20,6 +20,7 @@ import {
   WifiOff,
 } from 'lucide-react';
 import { useApp } from './AppProvider';
+import { BrandLockup } from './BrandMark';
 
 export interface TrendingTag {
   id: string;
@@ -102,14 +103,10 @@ export function AppShell({
       <header className="lg:hidden sticky top-0 z-30 box-content h-[52px] pt-safe px-4 bg-[#FAF9F6]/95 dark:bg-[#0D0E10]/95 backdrop-blur-md border-b border-[#E6E3DC] dark:border-[#24262B] flex items-center justify-between gap-4">
         <Link
           href="/"
-          className="flex flex-col leading-none whitespace-nowrap shrink-0"
+          aria-label="Project y home"
+          className="inline-flex items-center whitespace-nowrap shrink-0"
         >
-          <span className="font-display text-xl font-semibold tracking-tight text-[#141413] dark:text-[#F2F1ED]">
-            Project y
-          </span>
-          <span className="mt-0.5 text-[10px] font-medium tracking-wide text-[#6B6A65] dark:text-[#969691]">
-            By vexdev
-          </span>
+          <BrandLockup size="sm" />
         </Link>
         <div className="flex items-center gap-1 shrink-0">
           <button
@@ -150,14 +147,10 @@ export function AppShell({
             <div className="flex items-center justify-between px-2">
               <Link
                 href="/"
-                className="flex flex-col leading-none whitespace-nowrap shrink-0"
+                aria-label="Project y home"
+                className="inline-flex items-center whitespace-nowrap shrink-0"
               >
-                <span className="font-display text-2xl font-semibold tracking-tight text-[#141413] dark:text-[#F2F1ED]">
-                  Project y
-                </span>
-                <span className="mt-1 text-xs font-medium tracking-wide text-[#6B6A65] dark:text-[#969691]">
-                  By vexdev
-                </span>
+                <BrandLockup size="md" />
               </Link>
               <button
                 type="button"

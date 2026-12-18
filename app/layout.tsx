@@ -2,6 +2,7 @@ import type { Metadata, Viewport } from 'next';
 import { Fraunces, JetBrains_Mono, Plus_Jakarta_Sans } from 'next/font/google';
 import './globals.css';
 import { AppProvider } from '../src/components/AppProvider';
+import { ServiceWorkerRegister } from '../src/components/ServiceWorkerRegister';
 
 const fraunces = Fraunces({
   subsets: ['latin'],
@@ -36,7 +37,12 @@ export const viewport: Viewport = {
 };
 
 export const metadata: Metadata = {
-  appleWebApp: { capable: true, title: 'Project y', statusBarStyle: 'default' },
+  appleWebApp: {
+    capable: true,
+    title: 'Project y',
+    statusBarStyle: 'black-translucent',
+  },
+  formatDetection: { telephone: false },
   title: 'Project y — By vexdev',
   applicationName: 'Project y',
   authors: [{ name: 'vexdev' }],
@@ -74,6 +80,7 @@ export default function RootLayout({
         className="min-h-screen bg-[#FAF9F6] text-[#141413] dark:bg-[#0D0E10] dark:text-[#F2F1ED] antialiased selection:bg-[#1E40AF]/15 selection:text-[#1E40AF] dark:selection:bg-[#60A5FA]/25 dark:selection:text-[#BFDBFE]"
       >
         <AppProvider>{children}</AppProvider>
+        <ServiceWorkerRegister />
       </body>
     </html>
   );
