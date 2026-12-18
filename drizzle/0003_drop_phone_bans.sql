@@ -1,1 +1,0 @@
-DROP TABLE "banned_phone_hashes" CASCADE;

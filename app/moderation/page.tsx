@@ -217,7 +217,7 @@ export default function ModerationDashboardPage() {
               Human Moderation Console
             </h1>
             <p className="text-xs text-[#6B6A65] dark:text-[#969691] mt-0.5">
-              Policy-based review · No automated bans except known CSAM hash matches · Private wallet data redacted
+              Policy-based review · No automated bans except known CSAM hash matches · Private account data redacted
             </p>
           </div>
           {data && (
@@ -284,7 +284,7 @@ export default function ModerationDashboardPage() {
             </div>
             <p className="text-sm text-[#575652] dark:text-[#A1A19D]">
               {forbiddenError ||
-                'This console is restricted exclusively to authorized human moderators authenticated on a trusted device.'}
+                'This console is restricted exclusively to authorized human moderators signed in with a moderator account.'}
             </p>
             <p className="text-xs text-[#6B6A65] dark:text-[#969691]">
               {user

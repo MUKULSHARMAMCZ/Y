@@ -114,7 +114,7 @@ export function PostCard({
 
   const handleInteract = async (type: 'LIKE' | 'REPOST' | 'BOOKMARK') => {
     if (!user) {
-      setActionError('Sign in with Phantom to interact.');
+      setActionError('Sign in to interact.');
       return;
     }
     if (busyAction) return;

@@ -51,7 +51,7 @@ export function PostComposer({
               Join the public square
             </h2>
             <p className="text-sm text-[#575652] dark:text-[#A1A19D]">
-              Sign in with your Phantom wallet to publish, reply, and curate your feed.
+              Sign in to publish, reply, and curate your feed.
             </p>
           </div>
           <div className="flex items-center gap-2 shrink-0">
@@ -59,7 +59,7 @@ export function PostComposer({
               href="/auth"
               className="min-h-[40px] px-4 py-2.5 rounded-lg bg-[#1E40AF] hover:bg-[#1E3A8A] text-white text-xs font-semibold whitespace-nowrap transition-colors inline-flex items-center"
             >
-              Sign in with Phantom
+              Sign in
             </Link>
           </div>
         </div>

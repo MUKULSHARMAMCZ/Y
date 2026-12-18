@@ -70,19 +70,19 @@ export default function PolicyCharterPage() {
 
         <section className="space-y-3 pt-6 border-t border-[#E6E3DC] dark:border-[#24262B]">
           <h2 className="font-display text-2xl font-semibold text-[#141413] dark:text-[#F2F1ED]">
-            03. Wallet Sign-In &amp; Account Recovery
+            03. Sign-In &amp; Account Recovery
           </h2>
           <p className="text-sm text-[#575652] dark:text-[#A1A19D] leading-relaxed">
-            You sign in only with your Phantom (Solana) wallet. Signing in asks your
-            wallet to sign a one-time, five-minute message; it never sends a
-            blockchain transaction or costs fees. Your wallet address is kept private
-            and is never shown on your public profile.
+            You sign in with your email and password. Passwords are stored only
+            as salted scrypt hashes and are never visible to staff. Your email
+            address is kept private and is never shown on your public profile or
+            to moderators.
           </p>
           <p className="text-sm text-[#575652] dark:text-[#A1A19D] leading-relaxed">
-            <strong>Recovery Disclosure:</strong> Your wallet is your account.
-            Project y holds no password or recovery phrase for you. If you lose
-            access to your wallet and its secret recovery phrase, Project y cannot
-            restore the account.
+            <strong>Account Recovery:</strong> If you forget your password, you
+            can reset it yourself from the sign-in page. A single-use reset link
+            valid for 30 minutes is emailed to you, and resetting your password
+            signs out every device.
           </p>
         </section>
 
@@ -91,7 +91,7 @@ export default function PolicyCharterPage() {
             Return to Public Square
           </Link>
           <Link href="/auth" className="underline underline-offset-4">
-            Sign in with Phantom
+            Sign in
           </Link>
         </footer>
       </article>

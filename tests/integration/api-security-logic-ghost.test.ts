@@ -6,10 +6,11 @@ import { SEED_MODERATOR_USERNAME } from '../../src/services/seed.service.ts';
 import {
   BASE_URL,
   TestHttpClient,
-  newTestWallet,
+  newTestEmail,
   randomSuffix,
-  registerWalletUser,
-  walletSignIn,
+  registerUser,
+  signIn,
+  TEST_PASSWORD,
 } from './http-client.ts';
 
 test('Security headers & seeded public feed baseline + performance', async () => {
@@ -36,12 +37,12 @@ test('Security headers & seeded public feed baseline + performance', async () =>
     assert.ok(prevTime >= currTime, 'Latest feed must be strictly reverse-chronological');
   }
 
-  // Private phone numbers must NEVER leak on public profile endpoint
+  // Private email must NEVER leak on public profile endpoint
   const profRes = await guest.request('/api/users/elena_vance');
   assert.equal(profRes.status, 200);
   const rawProf = JSON.stringify(profRes.json);
-  assert.ok(!rawProf.includes('+15550101001'), 'Raw phone number leaked in public profile');
-  assert.ok(!rawProf.includes('phoneHash'), 'phoneHash leaked in public profile');
+  assert.ok(!rawProf.includes('email'), 'Raw email leaked in public profile');
+  assert.ok(!rawProf.includes('passwordHash'), 'passwordHash leaked in public profile');
 
   // Unauthenticated access to private feeds & moderation must fail with 401
   assert.equal((await guest.request('/api/posts?tab=following')).status, 401);
@@ -50,14 +51,14 @@ test('Security headers & seeded public feed baseline + performance', async () =>
   assert.equal((await guest.request('/api/auth/devices')).status, 401);
 });
 
-test('Wallet Auth & core security: registration, CSRF, XSS, SQLi, IDOR, and media upload defenses', async () => {
+test('Auth & core security: registration, CSRF, XSS, SQLi, IDOR, and media upload defenses', async () => {
   const sfx = randomSuffix();
   const phoneA = new TestHttpClient('198.51.100.10', 'Mozilla/5.0 (iPhone; CPU iPhone OS 17_0) Safari/604');
   const phoneB = new TestHttpClient('198.51.100.11', 'Mozilla/5.0 (Linux; Android 14) Chrome/120');
 
-  // 1-3. Register User A and User B with wallets
-  const userA = await registerWalletUser(phoneA, `alice_${sfx}`, 'Alice Tester');
-  const userB = await registerWalletUser(phoneB, `bob_${sfx}`, 'Bob Tester');
+  // 1-3. Register User A and User B with email/password
+  const userA = await registerUser(phoneA, `alice_${sfx}`, 'Alice Tester');
+  const userB = await registerUser(phoneB, `bob_${sfx}`, 'Bob Tester');
 
   // 5. Ordinary user gets 403 on /api/moderation
   const modTry = await phoneA.request('/api/moderation');
@@ -264,84 +265,123 @@ test('Wallet Auth & core security: registration, CSRF, XSS, SQLi, IDOR, and medi
   assert.equal(delB.status, 200);
 });
 
-test('Wallet sign-in: bad input, forged signature, replay, age gate, returning user, private wallet address', async () => {
+test('Password sign-in and recovery', async () => {
   const sfx = randomSuffix();
   const client = new TestHttpClient('198.51.100.30', 'Mozilla/5.0 (Windows NT 10.0) Chrome/120');
 
-  // Invalid address rejected
-  const badAddress = await client.request('/api/auth/wallet/challenge', {
-    method: 'POST',
-    body: { walletAddress: '0'.repeat(44) },
-  });
-  assert.equal(badAddress.status, 400);
+  // Register a user first
+  const email = newTestEmail();
+  const user = await registerUser(client, `user_${sfx}`, 'Test User', email, TEST_PASSWORD);
 
-  // A signature from a different wallet is rejected
-  const victim = newTestWallet();
-  const attacker = newTestWallet();
-  const challenge = await client.request('/api/auth/wallet/challenge', {
-    method: 'POST',
-    body: { walletAddress: victim.address },
-  });
-  assert.equal(challenge.status, 200);
-  assert.match(String(challenge.json.message), /will not trigger a blockchain transaction/);
-  const forged = crypto.sign(null, Buffer.from(String(challenge.json.message)), attacker.privateKey).toString('base64');
-  const forgedRes = await client.request('/api/auth/wallet/verify', {
-    method: 'POST',
-    body: { challengeId: String(challenge.json.challengeId), signature: forged },
-  });
-  assert.equal(forgedRes.status, 401);
+  // Wrong password gives 401 with generic message
+  const wrongPass = await signIn(client, email, 'wrong password');
+  assert.equal(wrongPass.status, 401);
+  assert.equal(wrongPass.json.error, 'Email or password is incorrect.');
 
-  // A challenge is single-use: replaying a valid signature fails
-  const wallet = newTestWallet();
-  const first = await walletSignIn(client, wallet);
-  assert.equal(first.status, 200);
-  assert.equal(first.json.status, 'REGISTRATION_REQUIRED');
-  const replay = await client.request('/api/auth/wallet/verify', {
-    method: 'POST',
-    body: { challengeId: first.challengeId, signature: first.signature },
-  });
-  assert.equal(replay.status, 401);
+  // Unknown email gives the SAME status and message (no user enumeration)
+  const unknownEmail = await signIn(client, `unknown_${sfx}@example.test`, TEST_PASSWORD);
+  assert.equal(unknownEmail.status, 401);
+  assert.equal(unknownEmail.json.error, 'Email or password is incorrect.');
 
-  // Registration requires the 18+ confirmation
-  const noAge = await client.request('/api/auth/wallet/register', {
+  // Short password on register gives 400
+  const shortPassClient = new TestHttpClient('198.51.100.31', 'TestClient');
+  const shortPassRes = await shortPassClient.request('/api/auth/register', {
     method: 'POST',
-    body: {
-      registrationToken: String(first.json.registrationToken),
-      username: `wallet_${sfx}`,
-      displayName: 'Wallet Tester',
-      ageConfirmed: false,
-    },
+    body: { email: newTestEmail(), password: 'short', username: `short_${sfx}`, displayName: 'Short', ageConfirmed: true },
   });
-  assert.equal(noAge.status, 400);
+  assert.equal(shortPassRes.status, 400);
 
-  // Register, sign out, then the same wallet signs straight back into the same account
-  const user = await registerWalletUser(client, `wallet_${sfx}`, 'Wallet Tester', wallet);
-  const registrationReuse = await client.request('/api/auth/wallet/register', {
+  // Duplicate email register gives 400
+  const dupEmailClient = new TestHttpClient('198.51.100.33', 'TestClient');
+  const dupEmailRes = await dupEmailClient.request('/api/auth/register', {
     method: 'POST',
-    body: {
-      registrationToken: String(first.json.registrationToken),
-      username: `other_${sfx}`,
-      displayName: 'Second Account',
-      ageConfirmed: true,
-    },
+    body: { email, password: TEST_PASSWORD, username: `dup2_${sfx}`, displayName: 'Dup2', ageConfirmed: true },
   });
-  assert.equal(registrationReuse.status, 400);
+  assert.equal(dupEmailRes.status, 400);
+  assert.match(String(dupEmailRes.json.error), /already exists/i);
 
+  // Duplicate username gives 400
+  const dupUserClient = new TestHttpClient('198.51.100.34', 'TestClient');
+  const dupUserRes = await dupUserClient.request('/api/auth/register', {
+    method: 'POST',
+    body: { email: newTestEmail(), password: TEST_PASSWORD, username: user.username, displayName: 'DupUser', ageConfirmed: true },
+  });
+  assert.equal(dupUserRes.status, 400);
+  assert.match(String(dupUserRes.json.error), /already taken/i);
+
+  // Age gate (ageConfirmed false) gives 400
+  const noAgeClient = new TestHttpClient('198.51.100.35', 'TestClient');
+  const noAgeRes = await noAgeClient.request('/api/auth/register', {
+    method: 'POST',
+    body: { email: newTestEmail(), password: TEST_PASSWORD, username: `noage_${sfx}`, displayName: 'NoAge', ageConfirmed: false },
+  });
+  assert.equal(noAgeRes.status, 400);
+  assert.match(String(noAgeRes.json.error), /18 years old/i);
+
+  // Returning user can sign in
   const logout = await client.request('/api/auth/me', { method: 'DELETE' });
   assert.equal(logout.status, 200);
-  assert.equal((await client.request('/api/auth/me')).json.authenticated, false);
+  const signInRes = await signIn(client, email, TEST_PASSWORD);
+  assert.equal(signInRes.status, 200);
+  assert.equal(signInRes.json.ok, true);
 
-  const returning = await walletSignIn(client, wallet);
-  assert.equal(returning.status, 200);
-  assert.equal(returning.json.status, 'SIGNED_IN');
-  const me = await client.request('/api/auth/me');
-  assert.equal((me.json.user as Record<string, unknown>).userId, user.userId);
+  // /api/auth/me never returns the raw email or passwordHash (only emailMasked)
+  const meRes = await client.request('/api/auth/me');
+  assert.equal(meRes.json.authenticated, true);
+  const meUser = meRes.json.user as Record<string, unknown>;
+  assert.ok(meUser.emailMasked);
+  assert.ok(typeof meUser.emailMasked === 'string' && meUser.emailMasked.includes('***'));
+  const meJson = JSON.stringify(meRes.json);
+  assert.ok(!meJson.includes(email), 'Raw email leaked in /api/auth/me');
+  assert.ok(!meJson.includes('passwordHash'), 'passwordHash leaked in /api/auth/me');
 
-  // The wallet address never appears on the public profile
-  const guest = new TestHttpClient('198.51.100.31', 'Mozilla/5.0');
-  const profile = await guest.request(`/api/users/${user.username}`);
-  assert.equal(profile.status, 200);
-  assert.ok(!JSON.stringify(profile.json).includes(wallet.address), 'Public profile leaked wallet address');
+  // /api/auth/password/forgot returns 200 with the same message for an existing and a non-existing email
+  const forgotExisting = await client.request('/api/auth/password/forgot', {
+    method: 'POST',
+    body: { email },
+  });
+  assert.equal(forgotExisting.status, 200);
+  assert.equal(forgotExisting.json.message, 'If an account exists for that email, a reset link is on its way.');
+
+  const forgotNonExisting = await client.request('/api/auth/password/forgot', {
+    method: 'POST',
+    body: { email: `nonexist_${sfx}@example.test` },
+  });
+  assert.equal(forgotNonExisting.status, 200);
+  assert.equal(forgotNonExisting.json.message, 'If an account exists for that email, a reset link is on its way.');
+
+  // /api/auth/password/reset with a bogus token returns 400
+  const bogusReset = await client.request('/api/auth/password/reset', {
+    method: 'POST',
+    body: { token: 'bogus-token-that-is-long-enough-to-pass-validation', password: 'newpassword123' },
+  });
+  assert.equal(bogusReset.status, 400);
+
+  // /api/auth/password/change with the wrong current password 400
+  const wrongCurrent = await client.request('/api/auth/password/change', {
+    method: 'POST',
+    body: { currentPassword: 'wrong', newPassword: 'newpassword123' },
+  });
+  assert.equal(wrongCurrent.status, 400);
+  assert.equal(wrongCurrent.json.error, 'Current password is incorrect.');
+
+  // /api/auth/password/change with the right current password 200
+  const rightCurrent = await client.request('/api/auth/password/change', {
+    method: 'POST',
+    body: { currentPassword: TEST_PASSWORD, newPassword: 'newpassword123' },
+  });
+  assert.equal(rightCurrent.status, 200);
+  assert.equal(rightCurrent.json.ok, true);
+
+  // After change, old password no longer signs in
+  await client.request('/api/auth/me', { method: 'DELETE' });
+  const oldPassSignIn = await signIn(client, email, TEST_PASSWORD);
+  assert.equal(oldPassSignIn.status, 401);
+
+  // New password does sign in
+  const newPassSignIn = await signIn(client, email, 'newpassword123');
+  assert.equal(newPassSignIn.status, 200);
+  assert.equal(newPassSignIn.json.ok, true);
 });
 
 test('Human Moderation workflow, appeals, and Ghost/Orphan Database Integrity Scan', async () => {

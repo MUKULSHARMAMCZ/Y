@@ -5,29 +5,8 @@
     {
       "idx": 0,
       "version": "7",
-      "when": 1796057507830,
-      "tag": "0000_violet_psynapse",
-      "breakpoints": true
-    },
-    {
-      "idx": 1,
-      "version": "7",
-      "when": 1796563450914,
-      "tag": "0001_child_safety",
-      "breakpoints": true
-    },
-    {
-      "idx": 2,
-      "version": "7",
-      "when": 1796566543900,
-      "tag": "0002_wallet_sign_in",
-      "breakpoints": true
-    },
-    {
-      "idx": 3,
-      "version": "7",
-      "when": 1796566546185,
-      "tag": "0003_drop_phone_bans",
+      "when": 1797563988586,
+      "tag": "0000_init",
       "breakpoints": true
     }
   ]

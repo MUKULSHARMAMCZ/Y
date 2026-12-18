@@ -2,7 +2,7 @@ import crypto from 'node:crypto';
 import { and, desc, eq, inArray, isNull, ne } from 'drizzle-orm';
 import { db } from '../db/index.ts';
 import {
-  bannedWallets,
+  bannedEmails,
   devices,
   mediaHashVerdicts,
   moderationActions,
@@ -78,12 +78,12 @@ async function buildSubjectSnapshot(userId: string, extra: Record<string, unknow
     .where(eq(users.id, userId))
     .limit(1);
   return {
-    walletAddress: row?.user.walletAddress ?? null,
+    email: row?.user.email ?? null,
     snapshot: {
       userId,
       publicId: row?.user.publicId ?? null,
       username: row?.username ?? null,
-      walletAddress: row?.user.walletAddress ?? null,
+      email: row?.user.email ?? null,
       accountCreatedAt: row?.user.createdAt?.toISOString() ?? null,
       capturedAt: new Date().toISOString(),
       ...extra,
@@ -347,18 +347,18 @@ export async function applyConfirmedCsamResponse(params: {
 
   const now = new Date();
   const banReason = 'Permanently banned under Policy §1.1 — Zero Tolerance for CSAM / Child Sexual Exploitation.';
-  const { walletAddress } = await buildSubjectSnapshot(safetyCase.subjectUserId, {});
-  const snapshotWallet = (JSON.parse(safetyCase.subjectSnapshotJson) as { walletAddress?: string }).walletAddress;
-  const walletToBan = walletAddress ?? snapshotWallet ?? null;
+  const { email } = await buildSubjectSnapshot(safetyCase.subjectUserId, {});
+  const snapshotEmail = (JSON.parse(safetyCase.subjectSnapshotJson) as { email?: string }).email;
+  const emailToBan = email ?? snapshotEmail ?? null;
 
   const plainCopies = await db.transaction(async (tx) => {
     await banAccountInTx(tx, safetyCase.subjectUserId, banReason, now);
 
-    if (walletToBan) {
+    if (emailToBan) {
       await tx
-        .insert(bannedWallets)
-        .values({ walletAddress: walletToBan, reason: 'CSAM', safetyCaseId: safetyCase.id })
-        .onConflictDoUpdate({ target: bannedWallets.walletAddress, set: { reason: 'CSAM', safetyCaseId: safetyCase.id } });
+        .insert(bannedEmails)
+        .values({ email: emailToBan, reason: 'CSAM', safetyCaseId: safetyCase.id })
+        .onConflictDoUpdate({ target: bannedEmails.email, set: { reason: 'CSAM', safetyCaseId: safetyCase.id } });
     }
 
     await tx
@@ -571,10 +571,10 @@ export async function decideSafetyCase(params: {
       let moderationActionId: string | null = null;
       if (target) {
         await banAccountInTx(tx, target.id, banReason, now);
-        if (target.walletAddress) {
+        if (target.email) {
           await tx
-            .insert(bannedWallets)
-            .values({ walletAddress: target.walletAddress, reason: 'NUDITY', safetyCaseId: safetyCase.id })
+            .insert(bannedEmails)
+            .values({ email: target.email, reason: 'NUDITY', safetyCaseId: safetyCase.id })
             .onConflictDoNothing();
         }
         const [action] = await tx
@@ -771,7 +771,7 @@ export async function listSafetyCases(role: UserRole) {
 
   return rows.map((row) => {
     const snapshot = JSON.parse(row.subjectSnapshotJson) as Record<string, unknown>;
-    // Moderators reviewing nudity never need the wallet address or upload network data.
+    // Moderators reviewing nudity never need the account email or upload network data.
     const visibleSnapshot =
       role === 'ADMIN'
         ? snapshot
@@ -826,11 +826,11 @@ export async function readCaseMediaForReview(params: {
   return { ok: true, data, mimeType: safetyCase.mediaMimeType };
 }
 
-export async function getWalletBan(walletAddress: string): Promise<{ reason: string } | null> {
+export async function getEmailBan(email: string): Promise<{ reason: string } | null> {
   const [row] = await db
-    .select({ reason: bannedWallets.reason })
-    .from(bannedWallets)
-    .where(eq(bannedWallets.walletAddress, walletAddress))
+    .select({ reason: bannedEmails.reason })
+    .from(bannedEmails)
+    .where(eq(bannedEmails.email, email))
     .limit(1);
   return row ?? null;
 }
@@ -853,7 +853,7 @@ export async function isChildSafetyAction(moderationActionId: string): Promise<b
   return rows[0]?.policyClause === CSAM_POLICY_CLAUSE;
 }
 
-// An overturned nudity ban must also lift the wallet ban and the hash block it created.
+// An overturned nudity ban must also lift the email ban and the hash block it created.
 export async function revertNudityCaseForOverturnedAction(tx: Tx, moderationActionId: string): Promise<void> {
   const [safetyCase] = await tx
     .select()
@@ -868,7 +868,7 @@ export async function revertNudityCaseForOverturnedAction(tx: Tx, moderationActi
     .limit(1);
   if (!safetyCase) return;
 
-  await tx.delete(bannedWallets).where(eq(bannedWallets.safetyCaseId, safetyCase.id));
+  await tx.delete(bannedEmails).where(eq(bannedEmails.safetyCaseId, safetyCase.id));
   await tx.delete(mediaHashVerdicts).where(eq(mediaHashVerdicts.safetyCaseId, safetyCase.id));
   await tx
     .insert(mediaHashVerdicts)

@@ -5,7 +5,6 @@ import {
   auditLogs,
   blocks,
   bookmarks,
-  deviceCredentials,
   devices,
   follows,
   likes,
@@ -110,7 +109,7 @@ export async function getPublicProfileByUsername(
     isMuted = muteRow.length > 0;
   }
 
-  // Strictly omit private phone numbers, hashes, internal notes, or sessions
+  // Strictly omit private email, hashes, internal notes, or sessions
   return {
     ...profile,
     isFollowing,
@@ -438,7 +437,7 @@ export async function exportAccountData(
   const [userRow] = await db
     .select({
       publicId: users.publicId,
-      walletAddress: users.walletAddress,
+      email: users.email,
       role: users.role,
       accountStatus: users.accountStatus,
       createdAt: users.createdAt,

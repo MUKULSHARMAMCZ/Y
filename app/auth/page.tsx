@@ -1,111 +1,91 @@
 'use client';
 
-import React, { useEffect, useState } from 'react';
+import React, { Suspense, useEffect, useState } from 'react';
 import Link from 'next/link';
-import { useRouter } from 'next/navigation';
-import { ExternalLink, Loader2, ShieldCheck, Wallet } from 'lucide-react';
+import { useRouter, useSearchParams } from 'next/navigation';
+import { Eye, EyeOff, Loader2 } from 'lucide-react';
 import { AppShell } from '../../src/components/AppShell';
 import { useApp } from '../../src/components/AppProvider';
 import { apiFetch } from '../../src/lib/client-api';
 
-interface PhantomProvider {
-  isPhantom?: boolean;
-  connect: () => Promise<{ publicKey: { toString: () => string } }>;
-  signMessage: (message: Uint8Array, display?: 'utf8') => Promise<{ signature: Uint8Array }>;
+type AuthView = 'SIGN_IN' | 'REGISTER' | 'FORGOT';
+
+const VIEW_COPY: Record<AuthView, { title: string; subtitle: string }> = {
+  SIGN_IN: {
+    title: 'Sign in to Project Y',
+    subtitle: 'Welcome back. Pick up the conversation where you left it.',
+  },
+  REGISTER: {
+    title: 'Create your account',
+    subtitle: 'Join the conversation. It takes less than a minute.',
+  },
+  FORGOT: {
+    title: 'Reset your password',
+    subtitle: 'Enter the email you signed up with and we will send you a reset link.',
+  },
+};
+
+function getInitialView(mode: string | null): AuthView {
+  if (mode === 'register') return 'REGISTER';
+  if (mode === 'forgot') return 'FORGOT';
+  return 'SIGN_IN';
 }
 
-function getPhantom(): PhantomProvider | null {
-  const w = window as unknown as { phantom?: { solana?: PhantomProvider }; solana?: PhantomProvider };
-  const provider = w.phantom?.solana ?? w.solana;
-  return provider?.isPhantom ? provider : null;
-}
-
-function toBase64(bytes: Uint8Array): string {
-  let binary = '';
-  for (const b of bytes) binary += String.fromCharCode(b);
-  return btoa(binary);
-}
-
-type Step = 'SIGN_IN' | 'REGISTER';
-
-export default function WalletSignInPage() {
+function AuthPageInner() {
   const router = useRouter();
+  const searchParams = useSearchParams();
   const { user, refreshAuth } = useApp();
-  const [step, setStep] = useState<Step>('SIGN_IN');
-  const [hasPhantom, setHasPhantom] = useState<boolean | null>(null);
-  const [isMobile, setIsMobile] = useState(false);
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  const [registrationToken, setRegistrationToken] = useState('');
+
+  const [view, setView] = useState<AuthView>(() => getInitialView(searchParams.get('mode')));
+  const [email, setEmail] = useState('');
+  const [password, setPassword] = useState('');
+  const [showPassword, setShowPassword] = useState(false);
   const [username, setUsername] = useState('');
   const [displayName, setDisplayName] = useState('');
   const [ageConfirmed, setAgeConfirmed] = useState(false);
-
-  useEffect(() => {
-    // Phantom injects its provider shortly after page load.
-    const timer = setTimeout(() => {
-      setHasPhantom(Boolean(getPhantom()));
-      setIsMobile(/iPhone|iPad|Android/i.test(navigator.userAgent));
-    }, 300);
-    return () => clearTimeout(timer);
-  }, []);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [forgotMessage, setForgotMessage] = useState<string | null>(null);
 
   useEffect(() => {
     if (user) router.replace('/');
   }, [user, router]);
+
+  const switchView = (next: AuthView) => {
+    setView(next);
+    setError(null);
+    setForgotMessage(null);
+    setShowPassword(false);
+  };
 
   const finishSignIn = async () => {
     await refreshAuth();
     router.replace('/');
   };
 
-  const handleSignIn = async () => {
-    const phantom = getPhantom();
-    if (!phantom) return;
+  const handleSignIn = async (e: React.FormEvent) => {
+    e.preventDefault();
     setBusy(true);
     setError(null);
-    try {
-      const { publicKey } = await phantom.connect();
-      const walletAddress = publicKey.toString();
-
-      const challenge = await apiFetch<{ ok: boolean; challengeId: string; message: string }>(
-        '/api/auth/wallet/challenge',
-        { method: 'POST', body: JSON.stringify({ walletAddress }) }
-      );
-      if (!challenge.ok) throw new Error(challenge.data.error || 'Could not start sign-in.');
-
-      const { signature } = await phantom.signMessage(new TextEncoder().encode(challenge.data.message), 'utf8');
-
-      const verify = await apiFetch<{ ok: boolean; status: string; registrationToken?: string }>(
-        '/api/auth/wallet/verify',
-        {
-          method: 'POST',
-          body: JSON.stringify({ challengeId: challenge.data.challengeId, signature: toBase64(signature) }),
-        }
-      );
-      if (!verify.ok) throw new Error(verify.data.error || 'Sign-in failed.');
-
-      if (verify.data.status === 'REGISTRATION_REQUIRED' && verify.data.registrationToken) {
-        setRegistrationToken(verify.data.registrationToken);
-        setStep('REGISTER');
-      } else {
-        await finishSignIn();
-      }
-    } catch (err) {
-      const code = (err as { code?: number })?.code;
-      setError(code === 4001 ? 'You declined the request in Phantom.' : (err as Error).message || 'Sign-in failed.');
-    } finally {
-      setBusy(false);
+    const res = await apiFetch('/api/auth/login', {
+      method: 'POST',
+      body: JSON.stringify({ email, password }),
+    });
+    setBusy(false);
+    if (!res.ok) {
+      setError(res.data.error || 'Sign-in failed.');
+      return;
     }
+    await finishSignIn();
   };
 
   const handleRegister = async (e: React.FormEvent) => {
     e.preventDefault();
     setBusy(true);
     setError(null);
-    const res = await apiFetch('/api/auth/wallet/register', {
+    const res = await apiFetch('/api/auth/register', {
       method: 'POST',
-      body: JSON.stringify({ registrationToken, username, displayName, ageConfirmed }),
+      body: JSON.stringify({ email, password, username, displayName, ageConfirmed }),
     });
     setBusy(false);
     if (!res.ok) {
@@ -115,28 +95,41 @@ export default function WalletSignInPage() {
     await finishSignIn();
   };
 
-  const openInPhantomUrl =
-    typeof window === 'undefined'
-      ? '#'
-      : `https://phantom.app/ul/browse/${encodeURIComponent(window.location.href)}?ref=${encodeURIComponent(window.location.origin)}`;
+  const handleForgot = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setBusy(true);
+    setError(null);
+    const res = await apiFetch<{ ok?: boolean; message?: string }>('/api/auth/password/forgot', {
+      method: 'POST',
+      body: JSON.stringify({ email }),
+    });
+    setBusy(false);
+    if (!res.ok) {
+      setError(res.data.error || 'Could not process your request.');
+      return;
+    }
+    setForgotMessage(
+      res.data.message || 'If an account exists for that email, we sent a password reset link.'
+    );
+  };
 
   const inputClass =
-    'w-full px-3.5 py-2.5 rounded-lg border border-[#D8D4CB] dark:border-[#2E3138] bg-white dark:bg-[#15171A] text-sm';
+    'w-full px-3.5 py-2.5 rounded-lg border border-[#D8D4CB] dark:border-[#2E3138] bg-white dark:bg-[#15171A] text-base sm:text-sm';
   const primaryButton =
     'w-full min-h-[44px] py-3 px-4 rounded-lg bg-[#141413] hover:bg-[#292926] text-white dark:bg-[#F2F1ED] dark:text-[#0D0E10] text-sm font-semibold inline-flex items-center justify-center gap-2 transition-colors disabled:opacity-50';
+  const linkButtonClass =
+    'text-xs font-semibold text-[#141413] dark:text-[#F2F1ED] underline underline-offset-2 min-h-[44px] inline-flex items-center';
+
+  const { title, subtitle } = VIEW_COPY[view];
 
   return (
     <AppShell>
       <div className="px-4 sm:px-8 py-8 space-y-6 max-w-lg w-full">
         <div className="space-y-2 border-b border-[#E6E3DC] dark:border-[#24262B] pb-6">
           <h1 className="font-display text-2xl sm:text-3xl font-semibold tracking-tight text-[#141413] dark:text-[#F2F1ED]">
-            {step === 'SIGN_IN' ? 'Sign in with Phantom' : 'Create your account'}
+            {title}
           </h1>
-          <p className="text-sm text-[#575652] dark:text-[#A1A19D] leading-relaxed">
-            {step === 'SIGN_IN'
-              ? 'Your Solana wallet is your account. Signing in only asks Phantom to sign a message — no transaction, no fees.'
-              : 'This wallet is new to Project y. Choose how you will appear to others.'}
-          </p>
+          <p className="text-sm text-[#575652] dark:text-[#A1A19D] leading-relaxed">{subtitle}</p>
         </div>
 
         {error && (
@@ -145,37 +138,85 @@ export default function WalletSignInPage() {
           </p>
         )}
 
-        {step === 'SIGN_IN' && (
-          <div className="space-y-4">
-            {hasPhantom === null ? (
-              <div className="py-6 flex justify-center">
-                <Loader2 className="w-5 h-5 animate-spin text-[#6B6A65]" />
+        {view === 'SIGN_IN' && (
+          <form onSubmit={handleSignIn} className="space-y-5">
+            <div className="space-y-1.5">
+              <label htmlFor="signin-email" className="block text-xs font-semibold">
+                Email
+              </label>
+              <input
+                id="signin-email"
+                type="email"
+                inputMode="email"
+                required
+                autoComplete="email"
+                value={email}
+                onChange={(e) => setEmail(e.target.value)}
+                placeholder="you@example.com"
+                className={inputClass}
+              />
+            </div>
+
+            <div className="space-y-1.5">
+              <label htmlFor="signin-password" className="block text-xs font-semibold">
+                Password
+              </label>
+              <div className="relative">
+                <input
+                  id="signin-password"
+                  type={showPassword ? 'text' : 'password'}
+                  required
+                  autoComplete="current-password"
+                  value={password}
+                  onChange={(e) => setPassword(e.target.value)}
+                  className={`${inputClass} pr-11`}
+                />
+                <button
+                  type="button"
+                  onClick={() => setShowPassword((prev) => !prev)}
+                  aria-label={showPassword ? 'Hide password' : 'Show password'}
+                  className="absolute right-0 top-0 h-full min-w-[44px] inline-flex items-center justify-center text-[#575652] dark:text-[#A1A19D]"
+                >
+                  {showPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                </button>
               </div>
-            ) : hasPhantom ? (
-              <button type="button" onClick={handleSignIn} disabled={busy} className={primaryButton}>
-                {busy ? <Loader2 className="w-4 h-4 animate-spin" /> : <Wallet className="w-4 h-4" />}
-                <span>{busy ? 'Waiting for Phantom…' : 'Sign in with Phantom'}</span>
+            </div>
+
+            <button type="submit" disabled={busy} className={primaryButton}>
+              {busy && <Loader2 className="w-4 h-4 animate-spin" />}
+              <span>{busy ? 'Signing in…' : 'Sign in'}</span>
+            </button>
+
+            <div className="flex items-center justify-between gap-4">
+              <button type="button" onClick={() => switchView('FORGOT')} className={linkButtonClass}>
+                Forgot password?
               </button>
-            ) : isMobile ? (
-              <a href={openInPhantomUrl} className={primaryButton}>
-                <ExternalLink className="w-4 h-4" />
-                <span>Open in Phantom</span>
-              </a>
-            ) : (
-              <a href="https://phantom.app/download" target="_blank" rel="noopener noreferrer" className={primaryButton}>
-                <ExternalLink className="w-4 h-4" />
-                <span>Install Phantom to continue</span>
-              </a>
-            )}
-            <p className="text-xs text-[#6B6A65] dark:text-[#969691] flex items-start gap-1.5">
-              <ShieldCheck className="w-3.5 h-3.5 shrink-0 mt-0.5" />
-              <span>Your wallet address is never shown on your public profile.</span>
-            </p>
-          </div>
+              <button type="button" onClick={() => switchView('REGISTER')} className={linkButtonClass}>
+                Create an account
+              </button>
+            </div>
+          </form>
         )}
 
-        {step === 'REGISTER' && (
+        {view === 'REGISTER' && (
           <form onSubmit={handleRegister} className="space-y-5">
+            <div className="space-y-1.5">
+              <label htmlFor="reg-email" className="block text-xs font-semibold">
+                Email
+              </label>
+              <input
+                id="reg-email"
+                type="email"
+                inputMode="email"
+                required
+                autoComplete="email"
+                value={email}
+                onChange={(e) => setEmail(e.target.value)}
+                placeholder="you@example.com"
+                className={inputClass}
+              />
+            </div>
+
             <div className="space-y-1.5">
               <label htmlFor="reg-username" className="block text-xs font-semibold">
                 Username
@@ -193,6 +234,7 @@ export default function WalletSignInPage() {
                 className={inputClass}
               />
             </div>
+
             <div className="space-y-1.5">
               <label htmlFor="reg-display" className="block text-xs font-semibold">
                 Display name
@@ -208,6 +250,24 @@ export default function WalletSignInPage() {
                 className={inputClass}
               />
             </div>
+
+            <div className="space-y-1.5">
+              <label htmlFor="reg-password" className="block text-xs font-semibold">
+                Password
+              </label>
+              <input
+                id="reg-password"
+                type="password"
+                required
+                minLength={10}
+                autoComplete="new-password"
+                value={password}
+                onChange={(e) => setPassword(e.target.value)}
+                className={inputClass}
+              />
+              <p className="text-xs text-[#575652] dark:text-[#A1A19D]">At least 10 characters.</p>
+            </div>
+
             <label htmlFor="reg-age" className="flex items-start gap-3 min-h-[44px] text-xs cursor-pointer">
               <input
                 id="reg-age"
@@ -225,13 +285,68 @@ export default function WalletSignInPage() {
                 , including the ban on all nudity and zero tolerance for child sexual exploitation.
               </span>
             </label>
+
             <button type="submit" disabled={busy} className={primaryButton}>
-              {busy ? <Loader2 className="w-4 h-4 animate-spin" /> : <ShieldCheck className="w-4 h-4" />}
+              {busy && <Loader2 className="w-4 h-4 animate-spin" />}
               <span>{busy ? 'Creating account…' : 'Create account'}</span>
             </button>
+
+            <div>
+              <button type="button" onClick={() => switchView('SIGN_IN')} className={linkButtonClass}>
+                Already have an account? Sign in
+              </button>
+            </div>
           </form>
         )}
+
+        {view === 'FORGOT' &&
+          (forgotMessage ? (
+            <div className="space-y-5">
+              <p className="text-sm text-[#141413] dark:text-[#F2F1ED] leading-relaxed">{forgotMessage}</p>
+              <button type="button" onClick={() => switchView('SIGN_IN')} className={primaryButton}>
+                Back to sign in
+              </button>
+            </div>
+          ) : (
+            <form onSubmit={handleForgot} className="space-y-5">
+              <div className="space-y-1.5">
+                <label htmlFor="forgot-email" className="block text-xs font-semibold">
+                  Email
+                </label>
+                <input
+                  id="forgot-email"
+                  type="email"
+                  inputMode="email"
+                  required
+                  autoComplete="email"
+                  value={email}
+                  onChange={(e) => setEmail(e.target.value)}
+                  placeholder="you@example.com"
+                  className={inputClass}
+                />
+              </div>
+
+              <button type="submit" disabled={busy} className={primaryButton}>
+                {busy && <Loader2 className="w-4 h-4 animate-spin" />}
+                <span>{busy ? 'Sending link…' : 'Send reset link'}</span>
+              </button>
+
+              <div>
+                <button type="button" onClick={() => switchView('SIGN_IN')} className={linkButtonClass}>
+                  Back to sign in
+                </button>
+              </div>
+            </form>
+          ))}
       </div>
     </AppShell>
+  );
+}
+
+export default function AuthPage() {
+  return (
+    <Suspense>
+      <AuthPageInner />
+    </Suspense>
   );
 }

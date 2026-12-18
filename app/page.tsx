@@ -168,7 +168,7 @@ export default function HomePage() {
               Public Square
             </h1>
             <p className="text-xs text-[#6B6A65] dark:text-[#969691] mt-0.5">
-              Chronological open discourse · No algorithmic ranking · Phone-anchored accounts
+              Chronological open discourse · No algorithmic ranking · Human moderation
             </p>
           </div>
           <button

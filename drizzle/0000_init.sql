@@ -22,6 +22,13 @@ CREATE TABLE "audit_logs" (
 	"created_at" timestamp DEFAULT now() NOT NULL
 );
 --> statement-breakpoint
+CREATE TABLE "banned_emails" (
+	"email" text PRIMARY KEY NOT NULL,
+	"reason" text NOT NULL,
+	"safety_case_id" uuid,
+	"created_at" timestamp DEFAULT now() NOT NULL
+);
+--> statement-breakpoint
 CREATE TABLE "blocks" (
 	"id" uuid PRIMARY KEY DEFAULT gen_random_uuid() NOT NULL,
 	"blocker_id" uuid NOT NULL,
@@ -34,19 +41,6 @@ CREATE TABLE "bookmarks" (
 	"user_id" uuid NOT NULL,
 	"post_id" uuid NOT NULL,
 	"created_at" timestamp DEFAULT now() NOT NULL
-);
---> statement-breakpoint
-CREATE TABLE "device_credentials" (
-	"id" uuid PRIMARY KEY DEFAULT gen_random_uuid() NOT NULL,
-	"device_id" uuid NOT NULL,
-	"user_id" uuid NOT NULL,
-	"credential_id" text NOT NULL,
-	"public_key_spki" text NOT NULL,
-	"algorithm" text DEFAULT 'WEBAUTHN_ES256' NOT NULL,
-	"sign_count" integer DEFAULT 0 NOT NULL,
-	"revoked_at" timestamp,
-	"created_at" timestamp DEFAULT now() NOT NULL,
-	CONSTRAINT "device_credentials_credential_id_unique" UNIQUE("credential_id")
 );
 --> statement-breakpoint
 CREATE TABLE "devices" (
@@ -88,6 +82,13 @@ CREATE TABLE "likes" (
 	"created_at" timestamp DEFAULT now() NOT NULL
 );
 --> statement-breakpoint
+CREATE TABLE "media_hash_verdicts" (
+	"sha256" text PRIMARY KEY NOT NULL,
+	"verdict" text NOT NULL,
+	"safety_case_id" uuid,
+	"created_at" timestamp DEFAULT now() NOT NULL
+);
+--> statement-breakpoint
 CREATE TABLE "moderation_actions" (
 	"id" uuid PRIMARY KEY DEFAULT gen_random_uuid() NOT NULL,
 	"report_id" uuid,
@@ -123,17 +124,15 @@ CREATE TABLE "notifications" (
 	"created_at" timestamp DEFAULT now() NOT NULL
 );
 --> statement-breakpoint
-CREATE TABLE "phone_verifications" (
+CREATE TABLE "password_reset_tokens" (
 	"id" uuid PRIMARY KEY DEFAULT gen_random_uuid() NOT NULL,
-	"phone_hash" text NOT NULL,
-	"phone_masked" text NOT NULL,
-	"otp_hash" text NOT NULL,
-	"purpose" text DEFAULT 'REGISTRATION' NOT NULL,
-	"attempts" integer DEFAULT 0 NOT NULL,
-	"max_attempts" integer DEFAULT 5 NOT NULL,
+	"user_id" uuid NOT NULL,
+	"token_hash" text NOT NULL,
 	"expires_at" timestamp NOT NULL,
-	"consumed_at" timestamp,
-	"created_at" timestamp DEFAULT now() NOT NULL
+	"used_at" timestamp,
+	"requested_ip" text DEFAULT 'unknown' NOT NULL,
+	"created_at" timestamp DEFAULT now() NOT NULL,
+	CONSTRAINT "password_reset_tokens_token_hash_unique" UNIQUE("token_hash")
 );
 --> statement-breakpoint
 CREATE TABLE "post_hashtags" (
@@ -155,6 +154,9 @@ CREATE TABLE "post_media" (
 	"height" integer,
 	"alt_text" text DEFAULT '' NOT NULL,
 	"sha256" text NOT NULL,
+	"scan_status" text DEFAULT 'PENDING' NOT NULL,
+	"scan_provider" text,
+	"scanned_at" timestamp,
 	"created_at" timestamp DEFAULT now() NOT NULL,
 	CONSTRAINT "post_media_storage_key_unique" UNIQUE("storage_key")
 );
@@ -207,39 +209,10 @@ CREATE TABLE "profiles" (
 	CONSTRAINT "profiles_username_unique" UNIQUE("username")
 );
 --> statement-breakpoint
-CREATE TABLE "qr_login_challenges" (
-	"id" uuid PRIMARY KEY DEFAULT gen_random_uuid() NOT NULL,
-	"challenge_code" text NOT NULL,
-	"desktop_secret_hash" text NOT NULL,
-	"desktop_device_name" text NOT NULL,
-	"desktop_browser" text NOT NULL,
-	"desktop_ip" text DEFAULT 'unknown' NOT NULL,
-	"desktop_user_agent" text DEFAULT 'unknown' NOT NULL,
-	"status" text DEFAULT 'PENDING' NOT NULL,
-	"approved_by_user_id" uuid,
-	"approved_by_device_id" uuid,
-	"issued_device_id" uuid,
-	"expires_at" timestamp NOT NULL,
-	"decided_at" timestamp,
-	"consumed_at" timestamp,
-	"created_at" timestamp DEFAULT now() NOT NULL,
-	CONSTRAINT "qr_login_challenges_challenge_code_unique" UNIQUE("challenge_code")
-);
---> statement-breakpoint
 CREATE TABLE "rate_limit_buckets" (
 	"key" text PRIMARY KEY NOT NULL,
 	"count" integer DEFAULT 0 NOT NULL,
 	"reset_at" timestamp NOT NULL
-);
---> statement-breakpoint
-CREATE TABLE "recovery_credentials" (
-	"id" uuid PRIMARY KEY DEFAULT gen_random_uuid() NOT NULL,
-	"user_id" uuid NOT NULL,
-	"phrase_verifier" text NOT NULL,
-	"version" integer DEFAULT 1 NOT NULL,
-	"confirmed_at" timestamp,
-	"invalidated_at" timestamp,
-	"created_at" timestamp DEFAULT now() NOT NULL
 );
 --> statement-breakpoint
 CREATE TABLE "reports" (
@@ -265,6 +238,30 @@ CREATE TABLE "reposts" (
 	"created_at" timestamp DEFAULT now() NOT NULL
 );
 --> statement-breakpoint
+CREATE TABLE "safety_cases" (
+	"id" uuid PRIMARY KEY DEFAULT gen_random_uuid() NOT NULL,
+	"kind" text NOT NULL,
+	"status" text DEFAULT 'PENDING_REVIEW' NOT NULL,
+	"media_id" uuid,
+	"media_sha256" text NOT NULL,
+	"media_mime_type" text NOT NULL,
+	"evidence_path" text,
+	"subject_user_id" uuid NOT NULL,
+	"subject_snapshot_json" text NOT NULL,
+	"detection_source" text NOT NULL,
+	"detection_detail_json" text DEFAULT '{}' NOT NULL,
+	"report_id" uuid,
+	"moderation_action_id" uuid,
+	"reviewed_by_user_id" uuid,
+	"review_notes" text DEFAULT '' NOT NULL,
+	"reviewed_at" timestamp,
+	"legal_report_status" text DEFAULT 'NOT_APPLICABLE' NOT NULL,
+	"legal_report_reference" text,
+	"legal_reported_at" timestamp,
+	"retain_until" timestamp,
+	"created_at" timestamp DEFAULT now() NOT NULL
+);
+--> statement-breakpoint
 CREATE TABLE "sessions" (
 	"id" uuid PRIMARY KEY DEFAULT gen_random_uuid() NOT NULL,
 	"user_id" uuid NOT NULL,
@@ -286,18 +283,19 @@ CREATE TABLE "sessions" (
 CREATE TABLE "users" (
 	"id" uuid PRIMARY KEY DEFAULT gen_random_uuid() NOT NULL,
 	"public_id" text NOT NULL,
-	"phone_hash" text NOT NULL,
-	"phone_masked" text NOT NULL,
-	"phone_verified_at" timestamp NOT NULL,
+	"email" text,
+	"password_hash" text,
+	"password_changed_at" timestamp,
 	"role" text DEFAULT 'USER' NOT NULL,
 	"account_status" text DEFAULT 'ACTIVE' NOT NULL,
 	"suspended_until" timestamp,
 	"suspension_reason" text,
+	"age_confirmed_at" timestamp,
 	"deleted_at" timestamp,
 	"created_at" timestamp DEFAULT now() NOT NULL,
 	"updated_at" timestamp DEFAULT now() NOT NULL,
 	CONSTRAINT "users_public_id_unique" UNIQUE("public_id"),
-	CONSTRAINT "users_phone_hash_unique" UNIQUE("phone_hash")
+	CONSTRAINT "users_email_unique" UNIQUE("email")
 );
 --> statement-breakpoint
 ALTER TABLE "appeals" ADD CONSTRAINT "appeals_moderation_action_id_moderation_actions_id_fk" FOREIGN KEY ("moderation_action_id") REFERENCES "public"."moderation_actions"("id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
@@ -309,8 +307,6 @@ ALTER TABLE "blocks" ADD CONSTRAINT "blocks_blocker_id_users_id_fk" FOREIGN KEY 
 ALTER TABLE "blocks" ADD CONSTRAINT "blocks_blocked_id_users_id_fk" FOREIGN KEY ("blocked_id") REFERENCES "public"."users"("id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
 ALTER TABLE "bookmarks" ADD CONSTRAINT "bookmarks_user_id_users_id_fk" FOREIGN KEY ("user_id") REFERENCES "public"."users"("id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
 ALTER TABLE "bookmarks" ADD CONSTRAINT "bookmarks_post_id_posts_id_fk" FOREIGN KEY ("post_id") REFERENCES "public"."posts"("id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
-ALTER TABLE "device_credentials" ADD CONSTRAINT "device_credentials_device_id_devices_id_fk" FOREIGN KEY ("device_id") REFERENCES "public"."devices"("id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
-ALTER TABLE "device_credentials" ADD CONSTRAINT "device_credentials_user_id_users_id_fk" FOREIGN KEY ("user_id") REFERENCES "public"."users"("id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
 ALTER TABLE "devices" ADD CONSTRAINT "devices_user_id_users_id_fk" FOREIGN KEY ("user_id") REFERENCES "public"."users"("id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
 ALTER TABLE "follows" ADD CONSTRAINT "follows_follower_id_users_id_fk" FOREIGN KEY ("follower_id") REFERENCES "public"."users"("id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
 ALTER TABLE "follows" ADD CONSTRAINT "follows_following_id_users_id_fk" FOREIGN KEY ("following_id") REFERENCES "public"."users"("id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
@@ -325,16 +321,13 @@ ALTER TABLE "mutes" ADD CONSTRAINT "mutes_muted_id_users_id_fk" FOREIGN KEY ("mu
 ALTER TABLE "notifications" ADD CONSTRAINT "notifications_user_id_users_id_fk" FOREIGN KEY ("user_id") REFERENCES "public"."users"("id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
 ALTER TABLE "notifications" ADD CONSTRAINT "notifications_actor_id_users_id_fk" FOREIGN KEY ("actor_id") REFERENCES "public"."users"("id") ON DELETE set null ON UPDATE no action;--> statement-breakpoint
 ALTER TABLE "notifications" ADD CONSTRAINT "notifications_post_id_posts_id_fk" FOREIGN KEY ("post_id") REFERENCES "public"."posts"("id") ON DELETE set null ON UPDATE no action;--> statement-breakpoint
+ALTER TABLE "password_reset_tokens" ADD CONSTRAINT "password_reset_tokens_user_id_users_id_fk" FOREIGN KEY ("user_id") REFERENCES "public"."users"("id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
 ALTER TABLE "post_hashtags" ADD CONSTRAINT "post_hashtags_post_id_posts_id_fk" FOREIGN KEY ("post_id") REFERENCES "public"."posts"("id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
 ALTER TABLE "post_hashtags" ADD CONSTRAINT "post_hashtags_hashtag_id_hashtags_id_fk" FOREIGN KEY ("hashtag_id") REFERENCES "public"."hashtags"("id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
 ALTER TABLE "post_media" ADD CONSTRAINT "post_media_post_id_posts_id_fk" FOREIGN KEY ("post_id") REFERENCES "public"."posts"("id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
 ALTER TABLE "post_media" ADD CONSTRAINT "post_media_uploader_id_users_id_fk" FOREIGN KEY ("uploader_id") REFERENCES "public"."users"("id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
 ALTER TABLE "posts" ADD CONSTRAINT "posts_author_id_users_id_fk" FOREIGN KEY ("author_id") REFERENCES "public"."users"("id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
 ALTER TABLE "profiles" ADD CONSTRAINT "profiles_user_id_users_id_fk" FOREIGN KEY ("user_id") REFERENCES "public"."users"("id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
-ALTER TABLE "qr_login_challenges" ADD CONSTRAINT "qr_login_challenges_approved_by_user_id_users_id_fk" FOREIGN KEY ("approved_by_user_id") REFERENCES "public"."users"("id") ON DELETE set null ON UPDATE no action;--> statement-breakpoint
-ALTER TABLE "qr_login_challenges" ADD CONSTRAINT "qr_login_challenges_approved_by_device_id_devices_id_fk" FOREIGN KEY ("approved_by_device_id") REFERENCES "public"."devices"("id") ON DELETE set null ON UPDATE no action;--> statement-breakpoint
-ALTER TABLE "qr_login_challenges" ADD CONSTRAINT "qr_login_challenges_issued_device_id_devices_id_fk" FOREIGN KEY ("issued_device_id") REFERENCES "public"."devices"("id") ON DELETE set null ON UPDATE no action;--> statement-breakpoint
-ALTER TABLE "recovery_credentials" ADD CONSTRAINT "recovery_credentials_user_id_users_id_fk" FOREIGN KEY ("user_id") REFERENCES "public"."users"("id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
 ALTER TABLE "reports" ADD CONSTRAINT "reports_reporter_id_users_id_fk" FOREIGN KEY ("reporter_id") REFERENCES "public"."users"("id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
 ALTER TABLE "reports" ADD CONSTRAINT "reports_target_post_id_posts_id_fk" FOREIGN KEY ("target_post_id") REFERENCES "public"."posts"("id") ON DELETE set null ON UPDATE no action;--> statement-breakpoint
 ALTER TABLE "reports" ADD CONSTRAINT "reports_target_user_id_users_id_fk" FOREIGN KEY ("target_user_id") REFERENCES "public"."users"("id") ON DELETE set null ON UPDATE no action;--> statement-breakpoint
@@ -349,7 +342,6 @@ CREATE INDEX "idx_audit_category_created" ON "audit_logs" USING btree ("category
 CREATE INDEX "idx_audit_actor" ON "audit_logs" USING btree ("actor_user_id");--> statement-breakpoint
 CREATE UNIQUE INDEX "uq_blocks_pair" ON "blocks" USING btree ("blocker_id","blocked_id");--> statement-breakpoint
 CREATE UNIQUE INDEX "uq_bookmarks_user_post" ON "bookmarks" USING btree ("user_id","post_id");--> statement-breakpoint
-CREATE INDEX "idx_device_creds_user" ON "device_credentials" USING btree ("user_id");--> statement-breakpoint
 CREATE INDEX "idx_devices_user" ON "devices" USING btree ("user_id");--> statement-breakpoint
 CREATE UNIQUE INDEX "uq_follows_pair" ON "follows" USING btree ("follower_id","following_id");--> statement-breakpoint
 CREATE INDEX "idx_follows_following" ON "follows" USING btree ("following_id");--> statement-breakpoint
@@ -360,20 +352,22 @@ CREATE INDEX "idx_mod_actions_target_user" ON "moderation_actions" USING btree (
 CREATE INDEX "idx_mod_actions_created" ON "moderation_actions" USING btree ("created_at");--> statement-breakpoint
 CREATE UNIQUE INDEX "uq_mutes_pair" ON "mutes" USING btree ("muter_id","muted_id");--> statement-breakpoint
 CREATE INDEX "idx_notifications_user_created" ON "notifications" USING btree ("user_id","created_at");--> statement-breakpoint
-CREATE INDEX "idx_phone_verifications_hash" ON "phone_verifications" USING btree ("phone_hash");--> statement-breakpoint
-CREATE INDEX "idx_phone_verifications_expires" ON "phone_verifications" USING btree ("expires_at");--> statement-breakpoint
+CREATE INDEX "idx_password_reset_user" ON "password_reset_tokens" USING btree ("user_id");--> statement-breakpoint
+CREATE INDEX "idx_password_reset_expires" ON "password_reset_tokens" USING btree ("expires_at");--> statement-breakpoint
 CREATE UNIQUE INDEX "uq_post_hashtags" ON "post_hashtags" USING btree ("post_id","hashtag_id");--> statement-breakpoint
 CREATE INDEX "idx_post_media_post" ON "post_media" USING btree ("post_id");--> statement-breakpoint
 CREATE INDEX "idx_post_media_uploader" ON "post_media" USING btree ("uploader_id");--> statement-breakpoint
+CREATE INDEX "idx_post_media_sha256" ON "post_media" USING btree ("sha256");--> statement-breakpoint
 CREATE INDEX "idx_posts_author_created" ON "posts" USING btree ("author_id","created_at");--> statement-breakpoint
 CREATE INDEX "idx_posts_reply_to" ON "posts" USING btree ("reply_to_post_id");--> statement-breakpoint
 CREATE INDEX "idx_posts_created" ON "posts" USING btree ("created_at");--> statement-breakpoint
 CREATE INDEX "idx_profiles_username" ON "profiles" USING btree ("username");--> statement-breakpoint
-CREATE INDEX "idx_qr_status_expires" ON "qr_login_challenges" USING btree ("status","expires_at");--> statement-breakpoint
-CREATE INDEX "idx_recovery_user" ON "recovery_credentials" USING btree ("user_id");--> statement-breakpoint
 CREATE INDEX "idx_reports_status_priority" ON "reports" USING btree ("status","priority");--> statement-breakpoint
 CREATE UNIQUE INDEX "uq_reposts_user_post" ON "reposts" USING btree ("user_id","post_id");--> statement-breakpoint
 CREATE INDEX "idx_reposts_post" ON "reposts" USING btree ("post_id");--> statement-breakpoint
+CREATE INDEX "idx_safety_cases_status_created" ON "safety_cases" USING btree ("status","created_at");--> statement-breakpoint
+CREATE INDEX "idx_safety_cases_subject" ON "safety_cases" USING btree ("subject_user_id");--> statement-breakpoint
+CREATE INDEX "idx_safety_cases_media" ON "safety_cases" USING btree ("media_id");--> statement-breakpoint
 CREATE INDEX "idx_sessions_user" ON "sessions" USING btree ("user_id");--> statement-breakpoint
 CREATE INDEX "idx_sessions_device" ON "sessions" USING btree ("device_id");--> statement-breakpoint
 CREATE INDEX "idx_sessions_expires" ON "sessions" USING btree ("expires_at");--> statement-breakpoint

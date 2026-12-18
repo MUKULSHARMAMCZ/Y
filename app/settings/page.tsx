@@ -8,7 +8,7 @@ import {
   Loader2,
   Monitor,
   Scale,
-  Wallet,
+  Smartphone,
   Trash2,
 } from 'lucide-react';
 import { AppShell } from '../../src/components/AppShell';
@@ -91,6 +91,12 @@ export default function SettingsPage() {
   const [appealText, setAppealText] = useState('');
 
   const [deleteConfirm, setDeleteConfirm] = useState('');
+  const [currentPassword, setCurrentPassword] = useState('');
+  const [newPassword, setNewPassword] = useState('');
+  const [confirmPassword, setConfirmPassword] = useState('');
+  const [changingPassword, setChangingPassword] = useState(false);
+  const [passwordError, setPasswordError] = useState<string | null>(null);
+  const [passwordSuccess, setPasswordSuccess] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
   const [message, setMessage] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -184,6 +190,38 @@ export default function SettingsPage() {
     await loadSecurity();
   };
 
+  const handleChangePassword = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setPasswordError(null);
+    setPasswordSuccess(null);
+    if (newPassword.length < 10) {
+      setPasswordError('New password must be at least 10 characters.');
+      return;
+    }
+    if (newPassword !== confirmPassword) {
+      setPasswordError('Passwords do not match.');
+      return;
+    }
+    setChangingPassword(true);
+    try {
+      const res = await apiFetch('/api/auth/password/change', {
+        method: 'POST',
+        body: JSON.stringify({ currentPassword, newPassword }),
+      });
+      if (!res.ok) {
+        setPasswordError(res.data.error || 'Unable to change password.');
+        return;
+      }
+      setPasswordSuccess('Password changed. Other devices were signed out.');
+      setCurrentPassword('');
+      setNewPassword('');
+      setConfirmPassword('');
+      await loadSecurity();
+    } finally {
+      setChangingPassword(false);
+    }
+  };
+
   const handleSubmitAppeal = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!appealTargetId) return;
@@ -264,7 +302,7 @@ export default function SettingsPage() {
         <div>
           <h1 className="font-display text-2xl font-semibold">Account & Security</h1>
           <p className="text-xs text-[#6B6A65] dark:text-[#969691] mt-0.5">
-            @{user.username} · Wallet {user.walletAddressMasked} · {user.deviceName}
+            @{user.username} · {user.emailMasked} · {user.deviceName}
           </p>
         </div>
 
@@ -273,7 +311,7 @@ export default function SettingsPage() {
             [
               { id: 'profile', label: 'Profile' },
               { id: 'privacy', label: 'Privacy & Alerts' },
-              { id: 'devices', label: 'Devices & Sessions' },
+              { id: 'devices', label: 'Security' },
               { id: 'moderation', label: 'Moderation & Appeals' },
               { id: 'data', label: 'Export & Delete' },
             ] as const
@@ -399,7 +437,7 @@ export default function SettingsPage() {
                 <span>
                   <strong className="block text-xs font-semibold">Private Profile</strong>
                   <span className="text-xs text-[#6B6A65] dark:text-[#969691]">
-                    Mark profile as private in public headers. Your wallet address is never shown publicly regardless of this setting.
+                    Mark profile as private in public headers. Your email address is never shown publicly regardless of this setting.
                   </span>
                 </span>
               </label>
@@ -459,6 +497,82 @@ export default function SettingsPage() {
 
         {tab === 'devices' && (
           <div className="space-y-6">
+            <section className="space-y-3">
+              <h2 className="font-display text-lg font-semibold">
+                Change password
+              </h2>
+              <form
+                onSubmit={handleChangePassword}
+                className="border-y border-[#E6E3DC] dark:border-[#24262B] py-4 space-y-3 max-w-md"
+              >
+                {passwordError && (
+                  <p
+                    role="alert"
+                    className="text-xs font-medium text-[#9A3412] dark:text-[#FCA5A5]"
+                  >
+                    {passwordError}
+                  </p>
+                )}
+                {passwordSuccess && (
+                  <p className="text-xs font-medium text-[#166534] dark:text-[#86EFAC]">
+                    {passwordSuccess}
+                  </p>
+                )}
+                <div className="space-y-1">
+                  <label htmlFor="sec-current-password" className="block text-xs font-semibold">
+                    Current password
+                  </label>
+                  <input
+                    id="sec-current-password"
+                    type="password"
+                    autoComplete="current-password"
+                    value={currentPassword}
+                    onChange={(e) => setCurrentPassword(e.target.value)}
+                    required
+                    className="w-full px-3 py-2 rounded-lg border border-[#E6E3DC] dark:border-[#24262B] bg-transparent text-base sm:text-sm"
+                  />
+                </div>
+                <div className="space-y-1">
+                  <label htmlFor="sec-new-password" className="block text-xs font-semibold">
+                    New password
+                  </label>
+                  <input
+                    id="sec-new-password"
+                    type="password"
+                    autoComplete="new-password"
+                    value={newPassword}
+                    onChange={(e) => setNewPassword(e.target.value)}
+                    required
+                    className="w-full px-3 py-2 rounded-lg border border-[#E6E3DC] dark:border-[#24262B] bg-transparent text-base sm:text-sm"
+                  />
+                  <p className="text-xs text-[#6B6A65] dark:text-[#969691]">
+                    At least 10 characters.
+                  </p>
+                </div>
+                <div className="space-y-1">
+                  <label htmlFor="sec-confirm-password" className="block text-xs font-semibold">
+                    Confirm new password
+                  </label>
+                  <input
+                    id="sec-confirm-password"
+                    type="password"
+                    autoComplete="new-password"
+                    value={confirmPassword}
+                    onChange={(e) => setConfirmPassword(e.target.value)}
+                    required
+                    className="w-full px-3 py-2 rounded-lg border border-[#E6E3DC] dark:border-[#24262B] bg-transparent text-base sm:text-sm"
+                  />
+                </div>
+                <button
+                  type="submit"
+                  disabled={changingPassword}
+                  className="px-4 py-2 rounded-lg bg-[#1E40AF] text-white text-xs font-semibold hover:bg-[#1E3A8A] disabled:opacity-50"
+                >
+                  {changingPassword ? 'Changing…' : 'Change password'}
+                </button>
+              </form>
+            </section>
+
             {loadingSec || !security ? (
               <Loader2 className="w-5 h-5 animate-spin text-[#6B6A65]" />
             ) : (
@@ -476,8 +590,8 @@ export default function SettingsPage() {
                         className="py-3.5 flex flex-wrap items-center justify-between gap-3"
                       >
                         <div className="flex items-start gap-3">
-                          {d.deviceType === 'WALLET' ? (
-                            <Wallet className="w-4 h-4 mt-0.5 text-[#1E40AF] dark:text-[#60A5FA]" />
+                          {d.platform === 'iOS' || d.platform === 'Android' ? (
+                            <Smartphone className="w-4 h-4 mt-0.5 text-[#6B6A65]" />
                           ) : (
                             <Monitor className="w-4 h-4 mt-0.5 text-[#6B6A65]" />
                           )}
@@ -488,7 +602,7 @@ export default function SettingsPage() {
                             </p>
                             <p className="text-xs text-[#6B6A65] dark:text-[#969691]">
                               {d.browser} · {d.platform} ·{' '}
-                              {d.revokedAt ? `Revoked (${d.revokedReason || 'revoked'})` : 'Signed in with Phantom'}
+                              {d.revokedAt ? `Revoked (${d.revokedReason || 'revoked'})` : 'Active'}
                             </p>
                           </div>
                         </div>

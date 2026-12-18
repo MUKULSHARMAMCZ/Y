@@ -42,18 +42,18 @@ export const metadata: Metadata = {
   authors: [{ name: 'vexdev' }],
   creator: 'vexdev',
   description:
-    'A freedom-of-speech social network where your Phantom wallet is your account, with transparent, policy-based human moderation.',
+    'A social network for open discussion with transparent, policy-based human moderation.',
   openGraph: {
     title: 'Project y — By vexdev',
     description:
-      'Open discussions and debates with wallet sign-in and policy-based human moderation.',
+      'Open discussion and debate with transparent, policy-based human moderation.',
     type: 'website',
   },
   twitter: {
     card: 'summary_large_image',
     title: 'Project y — By vexdev',
     description:
-      'Open discussions and debates with wallet sign-in and policy-based human moderation.',
+      'Open discussion and debate with transparent, policy-based human moderation.',
   },
 };
 

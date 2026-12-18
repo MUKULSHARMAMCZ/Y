@@ -113,7 +113,7 @@ export function ReportModal({
           ) : (
             <form onSubmit={handleSubmit} className="space-y-4">
               <p className="text-xs text-[#6B6A65] dark:text-[#969691]">
-                Reporting <span className="font-semibold text-[#141413] dark:text-white">{targetLabel}</span>. Private wallet addresses are never shared with moderators.
+                Reporting <span className="font-semibold text-[#141413] dark:text-white">{targetLabel}</span>. Your email address is never shared with moderators.
               </p>
 
               <div className="space-y-1.5">

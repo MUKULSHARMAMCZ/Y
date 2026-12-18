@@ -11,9 +11,11 @@ export interface RateLimitResult {
 }
 
 export const RATE_LIMIT_POLICIES = {
-  WALLET_CHALLENGE: { limit: 20, windowMs: 5 * 60 * 1000 },
-  WALLET_VERIFY: { limit: 20, windowMs: 5 * 60 * 1000 },
-  WALLET_REGISTER: { limit: 10, windowMs: 10 * 60 * 1000 },
+  AUTH_LOGIN: { limit: 10, windowMs: 10 * 60 * 1000 },
+  AUTH_REGISTER: { limit: 10, windowMs: 10 * 60 * 1000 },
+  PASSWORD_FORGOT: { limit: 5, windowMs: 15 * 60 * 1000 },
+  PASSWORD_RESET: { limit: 10, windowMs: 15 * 60 * 1000 },
+  PASSWORD_CHANGE: { limit: 10, windowMs: 15 * 60 * 1000 },
   POST_CREATE: { limit: 30, windowMs: 5 * 60 * 1000 },
   SEARCH: { limit: 60, windowMs: 60 * 1000 },
   REPORT_SUBMIT: { limit: 15, windowMs: 10 * 60 * 1000 },

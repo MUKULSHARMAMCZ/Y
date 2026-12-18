@@ -15,7 +15,7 @@ import {
 import { generatePublicId, hmacHash } from '../lib/security/crypto.ts';
 import { extractHashtags } from '../lib/domain/policy.ts';
 
-// Seed accounts are display-only demo content: they have no wallet, so nobody can sign into them.
+// Seed accounts are display-only demo content: they have no email or password, so nobody can sign into them.
 export const SEED_MODERATOR_USERNAME = 'claire_trust';
 export const SEED_MEMBER_USERNAME = 'elena_vance';
 
@@ -151,7 +151,7 @@ async function runSeed(): Promise<void> {
       author: 'projecty_council',
       minutesAgo: 620,
       content:
-        'Welcome to Project y. Every feed here is strictly chronological or transparently ordered by human conversation—never opaque AI ranking. Accounts belong cryptographically to your mobile device, desktop access requires explicit QR approval, and moderation is human-operated under narrow statutory boundaries. #FreeExpression #OpenDebate',
+        'Welcome to Project y. Every feed here is strictly chronological or transparently ordered by human conversation—never opaque ranking. Accounts are protected with salted password hashing, private email addresses, and human-operated moderation under narrow statutory boundaries. #FreeExpression #OpenDebate',
     },
     {
       author: 'elena_vance',
@@ -171,7 +171,7 @@ async function runSeed(): Promise<void> {
       author: 'tomas_lind',
       minutesAgo: 380,
       content:
-        'Why phone-first + WebAuthn device credentials beat passwords every single time: phishing a password from a desktop form takes 12 seconds. Phishing an ephemeral, single-use desktop QR challenge bound to a desktop secret cookie and requiring explicit tap approval on your trusted phone breaks the entire credential-stuffing business model. #DigitalPrivacy #Security',
+        'Why strong password hygiene and salted scrypt hashing matter: reusing credentials across sites is still the easiest way accounts get compromised. Use a unique passphrase, keep your email private, and revoke active sessions whenever you suspect unauthorized access. #DigitalPrivacy #Security',
     },
     {
       author: 'nadia_khoury',
@@ -183,13 +183,13 @@ async function runSeed(): Promise<void> {
       author: 'elena_vance',
       minutesAgo: 260,
       content:
-        'Question for @tomas_lind and @marcus_hale: When someone transfers their account to a new phone via a 16-word recovery phrase, what is the cleanest way to defend against a stolen phrase without locking out legitimate users who lost their old device? #DigitalPrivacy #Security',
+        'Question for @tomas_lind and @marcus_hale: When someone resets a forgotten password via an emailed link, what is the cleanest way to prevent account takeover if an old session is still open on a shared computer? #DigitalPrivacy #Security',
     },
     {
       author: 'tomas_lind',
       minutesAgo: 215,
       content:
-        'Every recovery phrase rotation must atomically invalidate the old phrase, revoke every previous device and desktop session, emit an immutable audit trail entry, and notify the account owner immediately. Zero silent takeovers, zero plaintext phrase storage, and aggressive rate-limiting on recovery endpoints. #Security #DigitalPrivacy',
+        'Every password reset must use a short-lived, single-use token, immediately invalidate all active sessions across every device, and notify the account owner. Zero silent takeovers, zero plaintext password storage, and strict rate-limiting on reset endpoints. #Security #DigitalPrivacy',
     },
     {
       author: 'marcus_hale',
@@ -213,7 +213,7 @@ async function runSeed(): Promise<void> {
       author: 'elena_vance',
       minutesAgo: 78,
       content:
-        'Public squares work best when you can verify who is speaking without handing your private phone number to advertisers or strangers. Private auth credentials stay strictly separated from public profiles here. #DigitalPrivacy #PressFreedom',
+        'Public squares work best when you can speak openly without handing your private email address to advertisers or strangers. Private account credentials stay strictly separated from public profiles here. #DigitalPrivacy #PressFreedom',
     },
     {
       author: 'marcus_hale',
@@ -321,7 +321,7 @@ async function runSeed(): Promise<void> {
         parentIdx: 5,
         author: 'tomas_lind',
         content:
-          'Great question @elena_vance. The trade-off is real: atomic rotation + instant old-device revocation + visible audit notifications minimize silent compromise while keeping recovery self-sovereign.',
+          'Great question @elena_vance. The answer is straightforward: single-use reset links with a 30-minute expiry plus instant revocation of every active session ensure a shared or lost device cannot stay signed in.',
       },
     ];
 

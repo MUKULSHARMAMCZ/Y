@@ -16,11 +16,9 @@ export const users = pgTable(
   {
     id: uuid('id').defaultRandom().primaryKey(),
     publicId: text('public_id').notNull().unique(),
-    walletAddress: text('wallet_address').unique(), // Solana public key (base58); never exposed publicly
-    // Legacy phone identity from before wallet sign-in; kept only for existing rows.
-    phoneHash: text('phone_hash').unique(),
-    phoneMasked: text('phone_masked'),
-    phoneVerifiedAt: timestamp('phone_verified_at'),
+    email: text('email').unique(),
+    passwordHash: text('password_hash'),
+    passwordChangedAt: timestamp('password_changed_at'),
     role: text('role').notNull().default('USER'), // USER | MODERATOR | ADMIN
     accountStatus: text('account_status').notNull().default('ACTIVE'), // ACTIVE | WARNED | RESTRICTED | SUSPENDED | BANNED | DELETED
     suspendedUntil: timestamp('suspended_until'),
@@ -67,28 +65,7 @@ export const profiles = pgTable(
   (table) => [index('idx_profiles_username').on(table.username)]
 );
 
-// 3. Ephemeral Phone OTP Verifications
-export const phoneVerifications = pgTable(
-  'phone_verifications',
-  {
-    id: uuid('id').defaultRandom().primaryKey(),
-    phoneHash: text('phone_hash').notNull(),
-    phoneMasked: text('phone_masked').notNull(),
-    otpHash: text('otp_hash').notNull(),
-    purpose: text('purpose').notNull().default('REGISTRATION'), // REGISTRATION | RECOVERY_STEPUP
-    attempts: integer('attempts').notNull().default(0),
-    maxAttempts: integer('max_attempts').notNull().default(5),
-    expiresAt: timestamp('expires_at').notNull(),
-    consumedAt: timestamp('consumed_at'),
-    createdAt: timestamp('created_at').defaultNow().notNull(),
-  },
-  (table) => [
-    index('idx_phone_verifications_hash').on(table.phoneHash),
-    index('idx_phone_verifications_expires').on(table.expiresAt),
-  ]
-);
-
-// 4. Trusted & Desktop Devices
+// 3. Trusted & Desktop Devices
 export const devices = pgTable(
   'devices',
   {
@@ -96,7 +73,7 @@ export const devices = pgTable(
     userId: uuid('user_id')
       .notNull()
       .references(() => users.id, { onDelete: 'cascade' }),
-    deviceType: text('device_type').notNull(), // MOBILE_PRIMARY | DESKTOP_QR
+    deviceType: text('device_type').notNull(), // BROWSER
     deviceName: text('device_name').notNull(),
     platform: text('platform').notNull(),
     browser: text('browser').notNull(),
@@ -110,28 +87,7 @@ export const devices = pgTable(
   (table) => [index('idx_devices_user').on(table.userId)]
 );
 
-// 5. Cryptographic Device-Bound Credentials (WebAuthn / Passkeys / Device Keys)
-export const deviceCredentials = pgTable(
-  'device_credentials',
-  {
-    id: uuid('id').defaultRandom().primaryKey(),
-    deviceId: uuid('device_id')
-      .notNull()
-      .references(() => devices.id, { onDelete: 'cascade' }),
-    userId: uuid('user_id')
-      .notNull()
-      .references(() => users.id, { onDelete: 'cascade' }),
-    credentialId: text('credential_id').notNull().unique(),
-    publicKeySpki: text('public_key_spki').notNull(),
-    algorithm: text('algorithm').notNull().default('WEBAUTHN_ES256'),
-    signCount: integer('sign_count').notNull().default(0),
-    revokedAt: timestamp('revoked_at'),
-    createdAt: timestamp('created_at').defaultNow().notNull(),
-  },
-  (table) => [index('idx_device_creds_user').on(table.userId)]
-);
-
-// 6. Secure Server-Side Sessions
+// 4. Secure Server-Side Sessions
 export const sessions = pgTable(
   'sessions',
   {
@@ -144,7 +100,7 @@ export const sessions = pgTable(
       .references(() => devices.id, { onDelete: 'cascade' }),
     tokenHash: text('token_hash').notNull().unique(),
     csrfTokenHash: text('csrf_token_hash').notNull(),
-    sessionType: text('session_type').notNull(), // MOBILE_PRIMARY | DESKTOP_RESTRICTED
+    sessionType: text('session_type').notNull(), // PASSWORD
     ipAddress: text('ip_address').notNull().default('unknown'),
     userAgent: text('user_agent').notNull().default('unknown'),
     expiresAt: timestamp('expires_at').notNull(),
@@ -161,56 +117,27 @@ export const sessions = pgTable(
   ]
 );
 
-// 7. Single-Use, Short-Lived Desktop QR Login Challenges
-export const qrLoginChallenges = pgTable(
-  'qr_login_challenges',
-  {
-    id: uuid('id').defaultRandom().primaryKey(),
-    challengeCode: text('challenge_code').notNull().unique(),
-    desktopSecretHash: text('desktop_secret_hash').notNull(), // Bound to desktop browser cookie to prevent login CSRF
-    desktopDeviceName: text('desktop_device_name').notNull(),
-    desktopBrowser: text('desktop_browser').notNull(),
-    desktopIp: text('desktop_ip').notNull().default('unknown'),
-    desktopUserAgent: text('desktop_user_agent').notNull().default('unknown'),
-    status: text('status').notNull().default('PENDING'), // PENDING | APPROVED | REJECTED | EXPIRED | CONSUMED
-    approvedByUserId: uuid('approved_by_user_id').references(() => users.id, {
-      onDelete: 'set null',
-    }),
-    approvedByDeviceId: uuid('approved_by_device_id').references(
-      () => devices.id,
-      { onDelete: 'set null' }
-    ),
-    issuedDeviceId: uuid('issued_device_id').references(() => devices.id, {
-      onDelete: 'set null',
-    }),
-    expiresAt: timestamp('expires_at').notNull(),
-    decidedAt: timestamp('decided_at'),
-    consumedAt: timestamp('consumed_at'),
-    createdAt: timestamp('created_at').defaultNow().notNull(),
-  },
-  (table) => [
-    index('idx_qr_status_expires').on(table.status, table.expiresAt),
-  ]
-);
-
-// 8. Cryptographic Account Recovery Credentials (scrypt salted verifier; NEVER plaintext)
-export const recoveryCredentials = pgTable(
-  'recovery_credentials',
+// 5. Password Reset Tokens
+export const passwordResetTokens = pgTable(
+  'password_reset_tokens',
   {
     id: uuid('id').defaultRandom().primaryKey(),
     userId: uuid('user_id')
       .notNull()
       .references(() => users.id, { onDelete: 'cascade' }),
-    phraseVerifier: text('phrase_verifier').notNull(),
-    version: integer('version').notNull().default(1),
-    confirmedAt: timestamp('confirmed_at'),
-    invalidatedAt: timestamp('invalidated_at'),
+    tokenHash: text('token_hash').notNull().unique(),
+    expiresAt: timestamp('expires_at').notNull(),
+    usedAt: timestamp('used_at'),
+    requestedIp: text('requested_ip').notNull().default('unknown'),
     createdAt: timestamp('created_at').defaultNow().notNull(),
   },
-  (table) => [index('idx_recovery_user').on(table.userId)]
+  (table) => [
+    index('idx_password_reset_user').on(table.userId),
+    index('idx_password_reset_expires').on(table.expiresAt),
+  ]
 );
 
-// 9. Posts, Replies, Quote Posts & Drafts
+// 6. Posts, Replies, Quote Posts & Drafts
 export const posts = pgTable(
   'posts',
   {
@@ -244,7 +171,7 @@ export const posts = pgTable(
   ]
 );
 
-// 10. Validated Post Media Attachments
+// 7. Validated Post Media Attachments
 export const postMedia = pgTable(
   'post_media',
   {
@@ -274,7 +201,7 @@ export const postMedia = pgTable(
   ]
 );
 
-// 11. Interactions (Likes, Reposts, Bookmarks, Follows, Blocks, Mutes)
+// 8. Interactions (Likes, Reposts, Bookmarks, Follows, Blocks, Mutes)
 export const likes = pgTable(
   'likes',
   {
@@ -379,7 +306,7 @@ export const mutes = pgTable(
   (table) => [uniqueIndex('uq_mutes_pair').on(table.muterId, table.mutedId)]
 );
 
-// 12. Hashtags
+// 9. Hashtags
 export const hashtags = pgTable(
   'hashtags',
   {
@@ -408,7 +335,7 @@ export const postHashtags = pgTable(
   ]
 );
 
-// 13. Notifications
+// 10. Notifications
 export const notifications = pgTable(
   'notifications',
   {
@@ -434,7 +361,7 @@ export const notifications = pgTable(
   ]
 );
 
-// 14. Policy-Based Human Moderation, Reports, Actions & Appeals
+// 11. Policy-Based Human Moderation, Reports, Actions & Appeals
 export const reports = pgTable(
   'reports',
   {
@@ -524,7 +451,7 @@ export const appeals = pgTable(
   ]
 );
 
-// 15. Immutable Security & Moderation Audit Trail (strictly sanitized — never stores secrets)
+// 12. Immutable Security & Moderation Audit Trail (strictly sanitized — never stores secrets)
 export const auditLogs = pgTable(
   'audit_logs',
   {
@@ -548,14 +475,14 @@ export const auditLogs = pgTable(
   ]
 );
 
-// 16. Persistent Rate-Limit Buckets (PostgreSQL fallback when Redis is not attached)
+// 13. Persistent Rate-Limit Buckets (PostgreSQL fallback when Redis is not attached)
 export const rateLimitBuckets = pgTable('rate_limit_buckets', {
   key: text('key').primaryKey(),
   count: integer('count').notNull().default(0),
   resetAt: timestamp('reset_at').notNull(),
 });
 
-// 17. Child Safety & Nudity Enforcement
+// 14. Child Safety & Nudity Enforcement
 // Subject and media ids are stored without foreign keys on purpose: evidence must
 // survive account deletion (legal preservation duty), so no cascade may reach it.
 export const safetyCases = pgTable(
@@ -597,28 +524,12 @@ export const mediaHashVerdicts = pgTable('media_hash_verdicts', {
   createdAt: timestamp('created_at').defaultNow().notNull(),
 });
 
-export const bannedWallets = pgTable('banned_wallets', {
-  walletAddress: text('wallet_address').primaryKey(),
+export const bannedEmails = pgTable('banned_emails', {
+  email: text('email').primaryKey(),
   reason: text('reason').notNull(), // CSAM | NUDITY
   safetyCaseId: uuid('safety_case_id'),
   createdAt: timestamp('created_at').defaultNow().notNull(),
 });
-
-// 18. Single-use Sign-In With Solana challenges
-export const walletChallenges = pgTable(
-  'wallet_challenges',
-  {
-    id: uuid('id').defaultRandom().primaryKey(),
-    walletAddress: text('wallet_address').notNull(),
-    message: text('message').notNull(),
-    expiresAt: timestamp('expires_at').notNull(),
-    verifiedAt: timestamp('verified_at'),
-    registrationTokenHash: text('registration_token_hash').unique(),
-    consumedAt: timestamp('consumed_at'),
-    createdAt: timestamp('created_at').defaultNow().notNull(),
-  },
-  (table) => [index('idx_wallet_challenges_expires').on(table.expiresAt)]
-);
 
 // Drizzle Relations
 export const usersRelations = relations(users, ({ one, many }) => ({
@@ -629,7 +540,6 @@ export const usersRelations = relations(users, ({ one, many }) => ({
   devices: many(devices),
   sessions: many(sessions),
   posts: many(posts),
-  recoveryCredentials: many(recoveryCredentials),
 }));
 
 export const profilesRelations = relations(profiles, ({ one }) => ({

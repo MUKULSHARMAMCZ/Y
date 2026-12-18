@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { TestHttpClient, newTestWallet, randomSuffix, registerWalletUser, walletSignIn } from './http-client.ts';
+import { TestHttpClient, newTestEmail, randomSuffix, registerUser, signIn } from './http-client.ts';
 import { safetyFixturePng } from './safety-fixtures.ts';
 
 // Requires the dev server started with the env printed by:
@@ -19,10 +19,10 @@ async function fetchMedia(client: TestHttpClient | null, url: string) {
   return res.status;
 }
 
-test('Child safety: screening, private serving, nudity hold, CSAM ban, wallet ban, report auto-hide', async (t) => {
+test('Child safety: screening, private serving, nudity hold, CSAM ban, email ban, report auto-hide', async (t) => {
   const sfx = randomSuffix();
   const alice = new TestHttpClient('198.51.100.70', 'SafetyTest/Alice');
-  await registerWalletUser(alice, `safe_a_${sfx}`, 'Safety Alice');
+  await registerUser(alice, `safe_a_${sfx}`, 'Safety Alice');
 
   const probe = await upload(alice, safetyFixturePng('nudity'), 'probe.png');
   if (probe.status === 201) {
@@ -53,7 +53,7 @@ test('Child safety: screening, private serving, nudity hold, CSAM ban, wallet ba
 
   // 3. A CSAM report hides the post and its media immediately.
   const bob = new TestHttpClient('198.51.100.71', 'SafetyTest/Bob');
-  await registerWalletUser(bob, `safe_b_${sfx}`, 'Safety Bob');
+  await registerUser(bob, `safe_b_${sfx}`, 'Safety Bob');
   const report = await bob.request('/api/reports', {
     method: 'POST',
     body: {
@@ -74,24 +74,34 @@ test('Child safety: screening, private serving, nudity hold, CSAM ban, wallet ba
 
   // 5. Suspected CSAM restricts the uploader pending admin review.
   const dana = new TestHttpClient('198.51.100.72', 'SafetyTest/Dana');
-  await registerWalletUser(dana, `safe_d_${sfx}`, 'Safety Dana');
+  await registerUser(dana, `safe_d_${sfx}`, 'Safety Dana');
   const suspect = await upload(dana, safetyFixturePng('csam-suspect'), 'suspect.png');
   assert.equal(suspect.status, 403);
   const danaPost = await dana.request('/api/posts', { method: 'POST', body: { content: 'Should be blocked' } });
   assert.equal(danaPost.status, 400);
   assert.match(String(danaPost.json.error), /restricted/i);
 
-  // 6. A known CSAM hash match bans the account at once and the wallet can never sign in again.
-  const carlWallet = newTestWallet();
+  // 6. A known CSAM hash match bans the account at once and the email can never sign in again.
+  const carlEmail = newTestEmail();
   const carl = new TestHttpClient('198.51.100.73', 'SafetyTest/Carl');
-  await registerWalletUser(carl, `safe_c_${sfx}`, 'Safety Carl', carlWallet);
+  await registerUser(carl, `safe_c_${sfx}`, 'Safety Carl', carlEmail);
   const match = await upload(carl, safetyFixturePng('csam-match'), 'match.png');
   assert.equal(match.status, 403);
   assert.equal((await carl.request('/api/auth/me')).json.authenticated, false);
 
-  const retry = await walletSignIn(new TestHttpClient('198.51.100.74', 'SafetyTest/CarlAgain'), carlWallet);
+  const retryClient = new TestHttpClient('198.51.100.74', 'SafetyTest/CarlAgain');
+  const retry = await signIn(retryClient, carlEmail, 'correct horse battery 42');
   assert.equal(retry.status, 403);
   assert.match(String(retry.json.error), /permanently banned/i);
+
+  // Registering a new account with the banned email returns 400
+  const newAccount = new TestHttpClient('198.51.100.75', 'SafetyTest/CarlNew');
+  const newReg = await newAccount.request('/api/auth/register', {
+    method: 'POST',
+    body: { email: carlEmail, password: 'differentpassword123', username: `newcarl_${sfx}`, displayName: 'New Carl', ageConfirmed: true },
+  });
+  assert.equal(newReg.status, 400);
+  assert.match(String(newReg.json.error), /cannot be used/i);
 
   // 7. The same CSAM file is blocked for anyone else too.
   const again = await upload(bob, safetyFixturePng('csam-match'), 'match-again.png');

@@ -20,7 +20,7 @@ export interface SessionUser {
   accountStatus: string;
   suspendedUntil: string | null;
   suspensionReason: string | null;
-  walletAddressMasked: string;
+  emailMasked: string;
   sessionId: string;
   deviceId: string;
   deviceName: string;

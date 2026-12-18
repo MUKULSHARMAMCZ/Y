@@ -1,9 +1,9 @@
 import crypto from 'node:crypto';
-import { and, desc, eq, gt, isNull, lte } from 'drizzle-orm';
+import { and, desc, eq, gt, gte, isNull, lte, ne } from 'drizzle-orm';
 import { cookies } from 'next/headers';
 import { NextRequest } from 'next/server';
 import { db } from '../db/index.ts';
-import { devices, profiles, sessions, users, walletChallenges } from '../db/schema.ts';
+import { devices, passwordResetTokens, profiles, sessions, users } from '../db/schema.ts';
 import {
   computeDeviceFingerprintHash,
   generateOpaqueToken,
@@ -11,22 +11,22 @@ import {
   hmacHash,
 } from '../lib/security/crypto.ts';
 import {
-  buildWalletSignInMessage,
-  isValidSolanaAddress,
-  maskWalletAddress,
-  verifySolanaSignature,
-} from '../lib/security/solana.ts';
+  hashPassword,
+  maskEmail,
+  normalizeEmail,
+  validatePassword,
+  verifyPassword,
+} from '../lib/security/credentials.ts';
+import { buildPasswordResetEmail, sendEmail } from '../lib/email/mailer.ts';
 import { validateUsername, type AccountStatus, type UserRole } from '../lib/domain/policy.ts';
 import { createNotification, recordAuditLog } from './audit.service.ts';
-import { getWalletBan } from './safety.service.ts';
+import { getEmailBan } from './safety.service.ts';
 
 export const SESSION_COOKIE_NAME = 'projecty_session';
 export const CSRF_COOKIE_NAME = 'projecty_csrf';
 
 const SESSION_TTL_MS = 14 * 24 * 60 * 60 * 1000; // 14 days
 const MAX_ACTIVE_SESSIONS_PER_USER = 5;
-const WALLET_CHALLENGE_TTL_MS = 5 * 60 * 1000;
-const REGISTRATION_WINDOW_MS = 15 * 60 * 1000;
 
 export interface AuthenticatedContext {
   userId: string;
@@ -38,7 +38,7 @@ export interface AuthenticatedContext {
   accountStatus: AccountStatus;
   suspendedUntil: Date | null;
   suspensionReason: string | null;
-  walletAddressMasked: string;
+  emailMasked: string;
   sessionId: string;
   deviceId: string;
   deviceName: string;
@@ -196,7 +196,7 @@ export async function createSessionRecord(params: {
       deviceId: params.deviceId,
       tokenHash,
       csrfTokenHash,
-      sessionType: 'WALLET',
+      sessionType: 'PASSWORD',
       ipAddress: params.ipAddress,
       userAgent: params.userAgent,
       expiresAt,
@@ -283,7 +283,7 @@ export async function getAuthenticatedSession(
       accountStatus: effectiveStatus,
       suspendedUntil: row.user.suspendedUntil,
       suspensionReason: row.user.suspensionReason,
-      walletAddressMasked: row.user.walletAddress ? maskWalletAddress(row.user.walletAddress) : '',
+      emailMasked: row.user.email ? maskEmail(row.user.email) : '',
       sessionId: row.session.id,
       deviceId: row.device.id,
       deviceName: row.device.deviceName,
@@ -294,58 +294,21 @@ export async function getAuthenticatedSession(
   }
 }
 
-
-function adminWallets(): Set<string> {
+function adminEmails(): Set<string> {
   return new Set(
-    (process.env.ADMIN_WALLET_ADDRESSES ?? '')
+    (process.env.ADMIN_EMAILS ?? '')
       .split(',')
-      .map((a) => a.trim())
-      .filter((a) => isValidSolanaAddress(a))
+      .map((e) => normalizeEmail(e.trim()))
+      .filter((e): e is string => e !== null)
   );
 }
 
-function resolveSignInDomain(req: NextRequest): { domain: string; uri: string } {
-  if (process.env.APP_URL) {
-    try {
-      const url = new URL(process.env.APP_URL);
-      return { domain: url.host, uri: url.origin };
-    } catch {
-      // Fall through to the request host
-    }
-  }
-  return { domain: req.nextUrl.host, uri: req.nextUrl.origin };
-}
-
-export async function createWalletChallenge(params: {
-  req: NextRequest;
-  walletAddress: string;
-}): Promise<{ ok: boolean; error?: string; challengeId?: string; message?: string }> {
-  const walletAddress = params.walletAddress.trim();
-  if (!isValidSolanaAddress(walletAddress)) {
-    return { ok: false, error: 'Invalid Solana wallet address.' };
-  }
-
-  const issuedAt = new Date();
-  const expiresAt = new Date(issuedAt.getTime() + WALLET_CHALLENGE_TTL_MS);
-  const { domain, uri } = resolveSignInDomain(params.req);
-  const message = buildWalletSignInMessage({
-    domain,
-    uri,
-    address: walletAddress,
-    nonce: generateOpaqueToken(16),
-    issuedAt,
-    expiresAt,
-  });
-
-  const [challenge] = await db
-    .insert(walletChallenges)
-    .values({ walletAddress, message, expiresAt })
-    .returning({ id: walletChallenges.id });
-
-  return { ok: true, challengeId: challenge.id, message };
-}
-
-async function findOrCreateWalletDevice(userId: string, userAgent: string, browser: string, platform: string) {
+async function findOrCreateBrowserDevice(
+  userId: string,
+  userAgent: string,
+  browser: string,
+  platform: string
+): Promise<string> {
   const fingerprintHash = computeDeviceFingerprintHash(userAgent, platform);
   const [existing] = await db
     .select({ id: devices.id })
@@ -358,7 +321,7 @@ async function findOrCreateWalletDevice(userId: string, userAgent: string, brows
     .insert(devices)
     .values({
       userId,
-      deviceType: 'WALLET',
+      deviceType: 'BROWSER',
       deviceName: `${browser} on ${platform}`,
       platform: platform.slice(0, 40),
       browser: browser.slice(0, 40),
@@ -369,19 +332,20 @@ async function findOrCreateWalletDevice(userId: string, userAgent: string, brows
   return created.id;
 }
 
-async function issueWalletSession(params: {
+async function issuePasswordSession(params: {
   userId: string;
-  walletAddress: string;
+  email: string;
   req: NextRequest;
-  eventType: 'WALLET_SIGN_IN' | 'WALLET_ACCOUNT_CREATED';
+  eventType: 'PASSWORD_SIGN_IN' | 'ACCOUNT_CREATED';
 }) {
   const { ipAddress, userAgent, browser, platform } = extractRequestMeta(params.req);
 
-  if (adminWallets().has(params.walletAddress)) {
+  const normalized = normalizeEmail(params.email);
+  if (normalized && adminEmails().has(normalized)) {
     await db.update(users).set({ role: 'ADMIN', updatedAt: new Date() }).where(eq(users.id, params.userId));
   }
 
-  const deviceId = await findOrCreateWalletDevice(params.userId, userAgent, browser, platform);
+  const deviceId = await findOrCreateBrowserDevice(params.userId, userAgent, browser, platform);
   const session = await createSessionRecord({ userId: params.userId, deviceId, ipAddress, userAgent });
 
   await recordAuditLog({
@@ -391,80 +355,16 @@ async function issueWalletSession(params: {
     eventType: params.eventType,
     ipAddress,
     userAgent,
-    metadata: { deviceId, wallet: maskWalletAddress(params.walletAddress) },
+    metadata: { deviceId, email: maskEmail(params.email) },
   });
 
   return session;
 }
 
-export type WalletVerifyResult =
-  | { status: 'SIGNED_IN'; rawToken: string; rawCsrf: string; expiresAt: Date }
-  | { status: 'REGISTRATION_REQUIRED'; registrationToken: string }
-  | { status: 'REJECTED'; httpStatus: 400 | 401 | 403; error: string };
-
-export async function verifyWalletChallenge(params: {
+export async function registerWithPassword(params: {
   req: NextRequest;
-  challengeId: string;
-  signature: Uint8Array;
-}): Promise<WalletVerifyResult> {
-  const now = new Date();
-  // Atomic single use: only one request can consume a challenge.
-  const [challenge] = await db
-    .update(walletChallenges)
-    .set({ verifiedAt: now })
-    .where(
-      and(
-        eq(walletChallenges.id, params.challengeId),
-        isNull(walletChallenges.verifiedAt),
-        gt(walletChallenges.expiresAt, now)
-      )
-    )
-    .returning();
-
-  if (!challenge) {
-    return { status: 'REJECTED', httpStatus: 401, error: 'Sign-in request expired or already used. Please try again.' };
-  }
-  if (!verifySolanaSignature(challenge.walletAddress, challenge.message, params.signature)) {
-    return { status: 'REJECTED', httpStatus: 401, error: 'Wallet signature could not be verified.' };
-  }
-
-  const ban = await getWalletBan(challenge.walletAddress);
-  if (ban?.reason === 'CSAM') {
-    return { status: 'REJECTED', httpStatus: 403, error: 'This wallet is permanently banned from Project y.' };
-  }
-
-  const [user] = await db
-    .select({ id: users.id })
-    .from(users)
-    .where(and(eq(users.walletAddress, challenge.walletAddress), isNull(users.deletedAt)))
-    .limit(1);
-
-  if (user) {
-    await db.update(walletChallenges).set({ consumedAt: now }).where(eq(walletChallenges.id, challenge.id));
-    const session = await issueWalletSession({
-      userId: user.id,
-      walletAddress: challenge.walletAddress,
-      req: params.req,
-      eventType: 'WALLET_SIGN_IN',
-    });
-    return { status: 'SIGNED_IN', rawToken: session.rawToken, rawCsrf: session.rawCsrf, expiresAt: session.expiresAt };
-  }
-
-  if (ban) {
-    return { status: 'REJECTED', httpStatus: 403, error: 'This wallet cannot be used to create an account.' };
-  }
-
-  const registrationToken = generateOpaqueToken(32);
-  await db
-    .update(walletChallenges)
-    .set({ registrationTokenHash: hmacHash(registrationToken, 'wallet_registration') })
-    .where(eq(walletChallenges.id, challenge.id));
-  return { status: 'REGISTRATION_REQUIRED', registrationToken };
-}
-
-export async function registerWalletAccount(params: {
-  req: NextRequest;
-  registrationToken: string;
+  email: string;
+  password: string;
   username: string;
   displayName: string;
   ageConfirmed: boolean;
@@ -475,60 +375,57 @@ export async function registerWalletAccount(params: {
   if (params.ageConfirmed !== true) {
     return { ok: false, error: 'You must confirm that you are at least 18 years old.' };
   }
+
+  const email = normalizeEmail(params.email);
+  if (!email) {
+    return { ok: false, error: 'Enter a valid email address.' };
+  }
+
+  const passwordCheck = validatePassword(params.password);
+  if (!passwordCheck.valid) {
+    return { ok: false, error: passwordCheck.error ?? 'Invalid password.' };
+  }
+
   const usernameCheck = validateUsername(params.username);
-  if (!usernameCheck.valid) return { ok: false, error: usernameCheck.error ?? 'Invalid username.' };
+  if (!usernameCheck.valid) {
+    return { ok: false, error: usernameCheck.error ?? 'Invalid username.' };
+  }
+
   const displayName = params.displayName.trim();
   if (displayName.length < 2 || displayName.length > 50) {
     return { ok: false, error: 'Display name must be between 2 and 50 characters.' };
   }
 
+  if (await getEmailBan(email)) {
+    return { ok: false, error: 'This email cannot be used to create an account.' };
+  }
+
+  const passwordHash = await hashPassword(params.password);
   const now = new Date();
-  const [challenge] = await db
-    .select()
-    .from(walletChallenges)
-    .where(eq(walletChallenges.registrationTokenHash, hmacHash(params.registrationToken, 'wallet_registration')))
-    .limit(1);
-  if (
-    !challenge ||
-    challenge.consumedAt ||
-    !challenge.verifiedAt ||
-    now.getTime() - challenge.verifiedAt.getTime() > REGISTRATION_WINDOW_MS
-  ) {
-    return { ok: false, error: 'Your wallet sign-in expired. Please sign in with Phantom again.' };
-  }
-  if (await getWalletBan(challenge.walletAddress)) {
-    return { ok: false, error: 'This wallet cannot be used to create an account.' };
-  }
-  const [walletOwner] = await db
-    .select({ id: users.id })
-    .from(users)
-    .where(eq(users.walletAddress, challenge.walletAddress))
-    .limit(1);
-  if (walletOwner) {
-    return { ok: false, error: 'This wallet already has an account. Sign in with Phantom instead.' };
-  }
 
   try {
     const userId = await db.transaction(async (tx) => {
-      const consumed = await tx
-        .update(walletChallenges)
-        .set({ consumedAt: now })
-        .where(and(eq(walletChallenges.id, challenge.id), isNull(walletChallenges.consumedAt)))
-        .returning({ id: walletChallenges.id });
-      if (consumed.length === 0) throw new Error('CHALLENGE_CONSUMED');
-
-      const [taken] = await tx
+      const [takenUsername] = await tx
         .select({ userId: profiles.userId })
         .from(profiles)
         .where(eq(profiles.username, usernameCheck.normalized))
         .limit(1);
-      if (taken) throw new Error('USERNAME_TAKEN');
+      if (takenUsername) throw new Error('USERNAME_TAKEN');
+
+      const [takenEmail] = await tx
+        .select({ id: users.id })
+        .from(users)
+        .where(and(eq(users.email, email), isNull(users.deletedAt)))
+        .limit(1);
+      if (takenEmail) throw new Error('EMAIL_TAKEN');
 
       const [newUser] = await tx
         .insert(users)
         .values({
           publicId: generatePublicId('usr'),
-          walletAddress: challenge.walletAddress,
+          email,
+          passwordHash,
+          passwordChangedAt: now,
           role: 'USER',
           accountStatus: 'ACTIVE',
           ageConfirmedAt: now,
@@ -544,26 +441,265 @@ export async function registerWalletAccount(params: {
       return newUser.id;
     });
 
-    const session = await issueWalletSession({
+    const session = await issuePasswordSession({
       userId,
-      walletAddress: challenge.walletAddress,
+      email,
       req: params.req,
-      eventType: 'WALLET_ACCOUNT_CREATED',
+      eventType: 'ACCOUNT_CREATED',
     });
     return { ok: true, ...session, username: usernameCheck.normalized };
   } catch (error) {
     const code = error instanceof Error ? error.message : '';
     if (code === 'USERNAME_TAKEN') return { ok: false, error: 'Username is already taken.' };
-    if (code === 'CHALLENGE_CONSUMED') {
-      return { ok: false, error: 'This sign-in was already used. Please sign in with Phantom again.' };
+    if (code === 'EMAIL_TAKEN') {
+      return { ok: false, error: 'An account with this email already exists. Sign in or reset your password.' };
     }
-    // Unique violation on wallet_address or username from a concurrent request.
     const dbError = error as { code?: string; cause?: { code?: string } };
     if (dbError?.code === '23505' || dbError?.cause?.code === '23505') {
-      return { ok: false, error: 'This wallet or username is already registered.' };
+      return { ok: false, error: 'This email or username is already registered.' };
     }
     throw error;
   }
+}
+
+export async function signInWithPassword(params: {
+  req: NextRequest;
+  email: string;
+  password: string;
+}): Promise<
+  | { ok: true; rawToken: string; rawCsrf: string; expiresAt: Date }
+  | { ok: false; httpStatus: 401 | 403; error: string }
+> {
+  const email = normalizeEmail(params.email);
+  if (!email) {
+    return { ok: false, httpStatus: 401, error: 'Email or password is incorrect.' };
+  }
+
+  const [user] = await db
+    .select({ id: users.id, passwordHash: users.passwordHash, accountStatus: users.accountStatus, email: users.email })
+    .from(users)
+    .where(and(eq(users.email, email), isNull(users.deletedAt)))
+    .limit(1);
+
+  const passwordValid = await verifyPassword(params.password, user?.passwordHash ?? null);
+
+  if (!user || !passwordValid) {
+    if (user) {
+      await recordAuditLog({
+        actorUserId: user.id,
+        targetUserId: user.id,
+        category: 'AUTH',
+        eventType: 'PASSWORD_SIGN_IN_FAILED',
+        ipAddress: extractRequestMeta(params.req).ipAddress,
+        userAgent: extractRequestMeta(params.req).userAgent,
+        metadata: { email: maskEmail(email) },
+      });
+    }
+    return { ok: false, httpStatus: 401, error: 'Email or password is incorrect.' };
+  }
+
+  if (user.accountStatus === 'BANNED' || (await getEmailBan(email))?.reason === 'CSAM') {
+    return { ok: false, httpStatus: 403, error: 'This account has been permanently banned.' };
+  }
+
+  const session = await issuePasswordSession({
+    userId: user.id,
+    email,
+    req: params.req,
+    eventType: 'PASSWORD_SIGN_IN',
+  });
+  return { ok: true, rawToken: session.rawToken, rawCsrf: session.rawCsrf, expiresAt: session.expiresAt };
+}
+
+export async function requestPasswordReset(params: { req: NextRequest; email: string }): Promise<void> {
+  const email = normalizeEmail(params.email);
+  if (!email) return;
+
+  const [user] = await db
+    .select({ id: users.id, accountStatus: users.accountStatus, passwordHash: users.passwordHash })
+    .from(users)
+    .where(and(eq(users.email, email), isNull(users.deletedAt)))
+    .limit(1);
+
+  if (!user || !user.passwordHash || user.accountStatus === 'BANNED') return;
+
+  const oneHourAgo = new Date(Date.now() - 60 * 60 * 1000);
+  const recentTokens = await db
+    .select({ id: passwordResetTokens.id })
+    .from(passwordResetTokens)
+    .where(and(eq(passwordResetTokens.userId, user.id), gte(passwordResetTokens.createdAt, oneHourAgo)))
+    .limit(3);
+  if (recentTokens.length >= 3) return;
+
+  const now = new Date();
+  await db
+    .update(passwordResetTokens)
+    .set({ usedAt: now })
+    .where(and(eq(passwordResetTokens.userId, user.id), isNull(passwordResetTokens.usedAt)));
+
+  const rawToken = generateOpaqueToken(32);
+  const tokenHash = hmacHash(rawToken, 'password_reset');
+  const { ipAddress } = extractRequestMeta(params.req);
+
+  await db.insert(passwordResetTokens).values({
+    userId: user.id,
+    tokenHash,
+    expiresAt: new Date(now.getTime() + 30 * 60 * 1000),
+    requestedIp: ipAddress,
+  });
+
+  let baseUrl: string;
+  if (process.env.APP_URL) {
+    try {
+      baseUrl = new URL(process.env.APP_URL).origin;
+    } catch {
+      baseUrl = params.req.nextUrl.origin;
+    }
+  } else {
+    baseUrl = params.req.nextUrl.origin;
+  }
+  const resetLink = `${baseUrl}/auth/reset?token=${encodeURIComponent(rawToken)}`;
+
+  void sendEmail({ to: email, ...buildPasswordResetEmail(resetLink) }).catch((error) => {
+    console.error('Password reset email failed:', error);
+  });
+
+  await recordAuditLog({
+    actorUserId: user.id,
+    targetUserId: user.id,
+    category: 'AUTH',
+    eventType: 'PASSWORD_RESET_REQUESTED',
+    ipAddress,
+    userAgent: extractRequestMeta(params.req).userAgent,
+    metadata: { email: maskEmail(email) },
+  });
+}
+
+export async function resetPasswordWithToken(params: {
+  req: NextRequest;
+  token: string;
+  newPassword: string;
+}): Promise<{ ok: true } | { ok: false; error: string }> {
+  const passwordCheck = validatePassword(params.newPassword);
+  if (!passwordCheck.valid) {
+    return { ok: false, error: passwordCheck.error ?? 'Invalid password.' };
+  }
+
+  const passwordHash = await hashPassword(params.newPassword);
+  const now = new Date();
+
+  try {
+    let userId: string;
+    await db.transaction(async (tx) => {
+      const tokenHash = hmacHash(params.token, 'password_reset');
+      const [resetToken] = await tx
+        .update(passwordResetTokens)
+        .set({ usedAt: now })
+        .where(and(eq(passwordResetTokens.tokenHash, tokenHash), isNull(passwordResetTokens.usedAt), gt(passwordResetTokens.expiresAt, now)))
+        .returning({ userId: passwordResetTokens.userId });
+
+      if (!resetToken) throw new Error('TOKEN_INVALID');
+      userId = resetToken.userId;
+
+      await tx
+        .update(users)
+        .set({ passwordHash, passwordChangedAt: now, updatedAt: now })
+        .where(and(eq(users.id, userId), isNull(users.deletedAt)));
+
+      await tx
+        .update(passwordResetTokens)
+        .set({ usedAt: now })
+        .where(and(eq(passwordResetTokens.userId, userId), isNull(passwordResetTokens.usedAt)));
+
+      await tx
+        .update(sessions)
+        .set({ revokedAt: now, revokedReason: 'PASSWORD_RESET' })
+        .where(and(eq(sessions.userId, userId), isNull(sessions.revokedAt)));
+    });
+
+    await recordAuditLog({
+      actorUserId: userId!,
+      targetUserId: userId!,
+      category: 'AUTH',
+      eventType: 'PASSWORD_RESET_COMPLETED',
+      ipAddress: extractRequestMeta(params.req).ipAddress,
+      userAgent: extractRequestMeta(params.req).userAgent,
+      metadata: {},
+    });
+
+    await createNotification({
+      userId: userId!,
+      type: 'SECURITY_RECOVERY',
+      title: 'Your password was reset',
+      body: 'Your password was changed using a reset link and every session was signed out. If this was not you, reset your password again right away.',
+    });
+
+    return { ok: true };
+  } catch (error) {
+    const code = error instanceof Error ? error.message : '';
+    if (code === 'TOKEN_INVALID') {
+      return { ok: false, error: 'This reset link is invalid or has expired. Request a new one.' };
+    }
+    throw error;
+  }
+}
+
+export async function changePassword(params: {
+  auth: AuthenticatedContext;
+  currentPassword: string;
+  newPassword: string;
+  req: NextRequest;
+}): Promise<{ ok: true } | { ok: false; error: string }> {
+  const [user] = await db
+    .select({ passwordHash: users.passwordHash })
+    .from(users)
+    .where(eq(users.id, params.auth.userId))
+    .limit(1);
+
+  if (!user || !(await verifyPassword(params.currentPassword, user.passwordHash ?? null))) {
+    return { ok: false, error: 'Current password is incorrect.' };
+  }
+
+  const passwordCheck = validatePassword(params.newPassword);
+  if (!passwordCheck.valid) {
+    return { ok: false, error: passwordCheck.error ?? 'Invalid password.' };
+  }
+
+  if (params.newPassword === params.currentPassword) {
+    return { ok: false, error: 'Choose a password different from your current one.' };
+  }
+
+  const passwordHash = await hashPassword(params.newPassword);
+  const now = new Date();
+
+  await db
+    .update(users)
+    .set({ passwordHash, passwordChangedAt: now, updatedAt: now })
+    .where(eq(users.id, params.auth.userId));
+
+  await db
+    .update(sessions)
+    .set({ revokedAt: now, revokedReason: 'PASSWORD_CHANGED' })
+    .where(and(eq(sessions.userId, params.auth.userId), isNull(sessions.revokedAt), ne(sessions.id, params.auth.sessionId)));
+
+  await recordAuditLog({
+    actorUserId: params.auth.userId,
+    targetUserId: params.auth.userId,
+    category: 'AUTH',
+    eventType: 'PASSWORD_CHANGED',
+    ipAddress: extractRequestMeta(params.req).ipAddress,
+    userAgent: extractRequestMeta(params.req).userAgent,
+    metadata: { sessionId: params.auth.sessionId },
+  });
+
+  await createNotification({
+    userId: params.auth.userId,
+    type: 'SECURITY_LOGIN',
+    title: 'Your password was changed',
+    body: 'Your password was updated and other sessions were signed out. If this was not you, change your password immediately.',
+  });
+
+  return { ok: true };
 }
 
 export async function revokeDeviceOrSession(params: {
@@ -579,12 +715,7 @@ export async function revokeDeviceOrSession(params: {
     const [target] = await db
       .select()
       .from(sessions)
-      .where(
-        and(
-          eq(sessions.id, params.targetSessionId),
-          eq(sessions.userId, params.auth.userId)
-        )
-      )
+      .where(and(eq(sessions.id, params.targetSessionId), eq(sessions.userId, params.auth.userId)))
       .limit(1);
 
     if (!target) return { ok: false, error: 'Session not found.' };
@@ -611,12 +742,7 @@ export async function revokeDeviceOrSession(params: {
     const [target] = await db
       .select()
       .from(devices)
-      .where(
-        and(
-          eq(devices.id, params.targetDeviceId),
-          eq(devices.userId, params.auth.userId)
-        )
-      )
+      .where(and(eq(devices.id, params.targetDeviceId), eq(devices.userId, params.auth.userId)))
       .limit(1);
 
     if (!target) return { ok: false, error: 'Device not found.' };
@@ -659,13 +785,14 @@ export async function revokeDeviceOrSession(params: {
   return { ok: false, error: 'Specify a sessionId or deviceId to revoke.' };
 }
 
-
 export async function cleanupExpiredAuthArtifacts() {
   const now = new Date();
-  const expiredChallenges = await db
-    .delete(walletChallenges)
-    .where(lte(walletChallenges.expiresAt, new Date(now.getTime() - REGISTRATION_WINDOW_MS)))
-    .returning({ id: walletChallenges.id });
+  const oneDayAgo = new Date(now.getTime() - 24 * 60 * 60 * 1000);
+
+  const expiredResetTokens = await db
+    .delete(passwordResetTokens)
+    .where(lte(passwordResetTokens.expiresAt, oneDayAgo))
+    .returning({ id: passwordResetTokens.id });
 
   const expiredSessions = await db
     .update(sessions)
@@ -674,7 +801,7 @@ export async function cleanupExpiredAuthArtifacts() {
     .returning({ id: sessions.id });
 
   return {
-    expiredChallengeCount: expiredChallenges.length,
+    expiredResetTokenCount: expiredResetTokens.length,
     expiredSessionsCount: expiredSessions.length,
   };
 }

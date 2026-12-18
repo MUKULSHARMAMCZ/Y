@@ -7,6 +7,7 @@ import {
   Bell,
   Bookmark,
   Home,
+  LogIn,
   LogOut,
   Moon,
   PenSquare,
@@ -14,7 +15,6 @@ import {
   Search,
   Settings,
   ShieldCheck,
-  Wallet,
   Sun,
   User,
   WifiOff,
@@ -220,8 +220,14 @@ export function AppShell({
                   href="/auth"
                   className="w-full py-2.5 px-4 rounded-lg bg-[#1E40AF] hover:bg-[#1E3A8A] text-white text-sm font-semibold inline-flex items-center justify-center gap-2 transition-colors whitespace-nowrap"
                 >
-                  <Wallet className="w-4 h-4 shrink-0" />
-                  <span>Sign in with Phantom</span>
+                  <LogIn className="w-4 h-4 shrink-0" />
+                  <span>Sign in</span>
+                </Link>
+                <Link
+                  href="/auth?mode=register"
+                  className="w-full py-2 px-4 rounded-lg border border-[#E6E3DC] dark:border-[#24262B] hover:bg-[#EFECE6] dark:hover:bg-[#1A1C20] text-[#141413] dark:text-[#F2F1ED] text-xs font-semibold inline-flex items-center justify-center transition-colors whitespace-nowrap"
+                >
+                  Create account
                 </Link>
               </div>
             )}
@@ -234,7 +240,7 @@ export function AppShell({
                   {user.displayName}
                 </p>
                 <p className="text-xs text-[#6B6A65] dark:text-[#969691] truncate">
-                  @{user.username} · {user.walletAddressMasked}
+                  @{user.username}
                 </p>
               </div>
               <button
@@ -315,8 +321,8 @@ export function AppShell({
               Platform Charter
             </h2>
             <p>
-              Chronological feeds without opaque algorithmic ranking. Your Phantom
-              wallet is your account — no passwords.
+              Chronological feeds without opaque algorithmic ranking. Sign in or
+              create an account to post, reply and follow people.
             </p>
             <div className="flex flex-wrap items-center gap-x-3 gap-y-1 pt-1">
               <Link href="/policy" className="underline underline-offset-4 hover:text-[#141413] dark:hover:text-white">
@@ -372,11 +378,11 @@ export function AppShell({
         </Link>
         <Link
           href={user ? '/#compose' : '/auth'}
-          aria-label={user ? 'Compose a post' : 'Sign in with Phantom'}
+          aria-label={user ? 'Compose a post' : 'Sign in'}
           className="min-h-[44px] flex flex-col items-center justify-center gap-0.5 text-[11px] font-semibold text-[#141413] dark:text-[#F2F1ED]"
         >
           <span className="w-11 h-7 -mt-1 rounded-full inline-flex items-center justify-center bg-[#1E40AF] text-white shadow-sm shadow-[#1E40AF]/30 dark:bg-[#3B82F6] active:scale-95 transition-transform">
-            {user ? <PenSquare className="w-[18px] h-[18px]" /> : <Wallet className="w-[18px] h-[18px]" />}
+            {user ? <PenSquare className="w-[18px] h-[18px]" /> : <LogIn className="w-[18px] h-[18px]" />}
           </span>
           <span>{user ? 'Post' : 'Sign in'}</span>
         </Link>

@@ -1,6 +1,5 @@
 import assert from 'node:assert/strict';
 import crypto from 'node:crypto';
-import { base58Encode } from '../../src/lib/security/solana.ts';
 
 export const BASE_URL = process.env.TEST_BASE_URL || 'http://127.0.0.1:3000';
 
@@ -103,55 +102,39 @@ export function randomSuffix(): string {
   return crypto.randomBytes(4).toString('hex');
 }
 
-export interface TestWallet {
-  address: string;
-  privateKey: crypto.KeyObject;
+export function newTestEmail(): string {
+  return `user_${randomSuffix()}@example.test`;
 }
 
-export function newTestWallet(): TestWallet {
-  const { publicKey, privateKey } = crypto.generateKeyPairSync('ed25519');
-  return { address: base58Encode(publicKey.export({ format: 'der', type: 'spki' }).subarray(-32)), privateKey };
-}
+export const TEST_PASSWORD = 'correct horse battery 42';
 
-// Performs the same challenge -> sign -> verify steps Phantom performs in the browser.
-export async function walletSignIn(client: TestHttpClient, wallet: TestWallet) {
-  const challenge = await client.request('/api/auth/wallet/challenge', {
-    method: 'POST',
-    body: { walletAddress: wallet.address },
-  });
-  assert.equal(challenge.status, 200, `Challenge failed: ${JSON.stringify(challenge.json)}`);
-  const message = String(challenge.json.message);
-  const signature = crypto.sign(null, Buffer.from(message, 'utf8'), wallet.privateKey).toString('base64');
-  const verify = await client.request('/api/auth/wallet/verify', {
-    method: 'POST',
-    body: { challengeId: String(challenge.json.challengeId), signature },
-  });
-  return { ...verify, challengeId: String(challenge.json.challengeId), message, signature };
-}
-
-export async function registerWalletUser(
+export async function registerUser(
   client: TestHttpClient,
   username: string,
   displayName: string,
-  wallet: TestWallet = newTestWallet()
-): Promise<{ username: string; wallet: TestWallet; userId: string }> {
-  const signIn = await walletSignIn(client, wallet);
-  assert.equal(signIn.status, 200, `Wallet verify failed: ${JSON.stringify(signIn.json)}`);
-  assert.equal(signIn.json.status, 'REGISTRATION_REQUIRED');
-
-  const regRes = await client.request('/api/auth/wallet/register', {
+  email = newTestEmail(),
+  password = TEST_PASSWORD
+): Promise<{ username: string; email: string; password: string; userId: string }> {
+  const regRes = await client.request('/api/auth/register', {
     method: 'POST',
-    body: {
-      registrationToken: String(signIn.json.registrationToken),
-      username,
-      displayName,
-      ageConfirmed: true,
-    },
+    body: { email, password, username, displayName, ageConfirmed: true },
   });
   assert.equal(regRes.status, 201, `Registration failed: ${JSON.stringify(regRes.json)}`);
 
   const meRes = await client.request('/api/auth/me');
-  const userObj = meRes.json.user as Record<string, unknown>;
-  assert.equal(userObj.username, username);
-  return { username, wallet, userId: String(userObj.userId) };
+  assert.equal(meRes.json.authenticated, true);
+  const user = meRes.json.user as Record<string, unknown>;
+  assert.equal(user.username, username);
+  return { username, email, password, userId: String(user.userId) };
+}
+
+export async function signIn(
+  client: TestHttpClient,
+  email: string,
+  password: string
+): Promise<{ status: number; json: Record<string, unknown>; headers: Headers; elapsedMs: number }> {
+  return client.request('/api/auth/login', {
+    method: 'POST',
+    body: { email, password },
+  });
 }
