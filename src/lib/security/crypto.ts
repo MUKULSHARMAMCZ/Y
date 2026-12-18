@@ -3,6 +3,12 @@ import crypto from 'node:crypto';
 const DEFAULT_DEV_SECRET = 'project-y-dev-ephemeral-secret-replace-in-production-32bytes';
 
 function getAuthSecret(): string {
+  if (process.env.NODE_ENV === 'production') {
+    if (!process.env.AUTH_SECRET || process.env.AUTH_SECRET.length < 32) {
+      throw new Error('AUTH_SECRET must be set to at least 32 characters in production.');
+    }
+    return process.env.AUTH_SECRET;
+  }
   return process.env.AUTH_SECRET && process.env.AUTH_SECRET.length >= 16
     ? process.env.AUTH_SECRET
     : DEFAULT_DEV_SECRET;
@@ -24,7 +30,7 @@ export function generatePublicId(prefix = 'usr'): string {
 }
 
 const SENSITIVE_KEY_PATTERN =
-  /otp|token|secret|password|phrase|verifier|cookie|authorization|phone_raw|rawphone|privatekey|signature/i;
+  /otp|token|secret|password|phrase|verifier|cookie|authorization|privatekey|signature/i;
 
 export function sanitizeAuditMetadata(
   input: Record<string, unknown>

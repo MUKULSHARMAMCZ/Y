@@ -7,7 +7,8 @@
     "build": "next build",
     "start": "next start",
     "lint": "eslint .",
-    "clean": "next clean"
+    "clean": "next clean",
+    "admin:grant": "tsx scripts/grant-admin-role.ts"
   },
   "dependencies": {
     "@electric-sql/pglite": "^0.6.1",

@@ -30,7 +30,11 @@ interface Bucket {
 
 declare global {
   var _projectyRateLimits: Map<string, Bucket> | undefined;
+  var _projectyRateLimitsLastSweep: number | undefined;
 }
+
+const SWEEP_INTERVAL_MS = 60_000;
+const MAX_BUCKETS = 50_000;
 
 function getStore(): Map<string, Bucket> {
   if (!global._projectyRateLimits) {
@@ -39,12 +43,35 @@ function getStore(): Map<string, Bucket> {
   return global._projectyRateLimits;
 }
 
+function sweepExpiredBuckets(store: Map<string, Bucket>, now: number): void {
+  const lastSweep = global._projectyRateLimitsLastSweep ?? 0;
+  if (now - lastSweep < SWEEP_INTERVAL_MS) {
+    return;
+  }
+  global._projectyRateLimitsLastSweep = now;
+
+  for (const [key, bucket] of store.entries()) {
+    if (bucket.resetAt <= now) {
+      store.delete(key);
+    }
+  }
+
+  if (store.size > MAX_BUCKETS) {
+    const sorted = Array.from(store.entries()).sort((a, b) => a[1].resetAt - b[1].resetAt);
+    const toDelete = store.size - MAX_BUCKETS + 1;
+    for (let i = 0; i < toDelete; i += 1) {
+      store.delete(sorted[i][0]);
+    }
+  }
+}
+
 export function checkRateLimit(
   key: string,
   policy: RateLimitPolicy,
   now = Date.now()
 ): RateLimitResult {
   const store = getStore();
+  sweepExpiredBuckets(store, now);
   const existing = store.get(key);
 
   if (!existing || existing.resetAt <= now) {

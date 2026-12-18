@@ -294,15 +294,6 @@ export async function getAuthenticatedSession(
   }
 }
 
-function adminEmails(): Set<string> {
-  return new Set(
-    (process.env.ADMIN_EMAILS ?? '')
-      .split(',')
-      .map((e) => normalizeEmail(e.trim()))
-      .filter((e): e is string => e !== null)
-  );
-}
-
 async function findOrCreateBrowserDevice(
   userId: string,
   userAgent: string,
@@ -339,11 +330,6 @@ async function issuePasswordSession(params: {
   eventType: 'PASSWORD_SIGN_IN' | 'ACCOUNT_CREATED';
 }) {
   const { ipAddress, userAgent, browser, platform } = extractRequestMeta(params.req);
-
-  const normalized = normalizeEmail(params.email);
-  if (normalized && adminEmails().has(normalized)) {
-    await db.update(users).set({ role: 'ADMIN', updatedAt: new Date() }).where(eq(users.id, params.userId));
-  }
 
   const deviceId = await findOrCreateBrowserDevice(params.userId, userAgent, browser, platform);
   const session = await createSessionRecord({ userId: params.userId, deviceId, ipAddress, userAgent });
@@ -531,6 +517,22 @@ export async function requestPasswordReset(params: { req: NextRequest; email: st
     .limit(3);
   if (recentTokens.length >= 3) return;
 
+  let baseUrl: string | null = null;
+  if (process.env.APP_URL) {
+    try {
+      baseUrl = new URL(process.env.APP_URL).origin;
+    } catch {
+      baseUrl = null;
+    }
+  }
+  if (!baseUrl) {
+    if (process.env.NODE_ENV === 'production') {
+      console.error('APP_URL is not set; refusing to send a password reset link.');
+      return;
+    }
+    baseUrl = params.req.nextUrl.origin;
+  }
+
   const now = new Date();
   await db
     .update(passwordResetTokens)
@@ -548,16 +550,6 @@ export async function requestPasswordReset(params: { req: NextRequest; email: st
     requestedIp: ipAddress,
   });
 
-  let baseUrl: string;
-  if (process.env.APP_URL) {
-    try {
-      baseUrl = new URL(process.env.APP_URL).origin;
-    } catch {
-      baseUrl = params.req.nextUrl.origin;
-    }
-  } else {
-    baseUrl = params.req.nextUrl.origin;
-  }
   const resetLink = `${baseUrl}/auth/reset?token=${encodeURIComponent(rawToken)}`;
 
   void sendEmail({ to: email, ...buildPasswordResetEmail(resetLink) }).catch((error) => {

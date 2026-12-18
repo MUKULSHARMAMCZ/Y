@@ -54,7 +54,7 @@ test('Crypto: Audit metadata redaction strips secrets recursively', () => {
     rawToken: 'abc',
     nested: {
       cookie: 'projecty_session=xyz',
-      phone_raw: '+15551234567',
+      password: 'hunter2hunter2',
       safeField: 'kept',
     },
     longNote: 'x'.repeat(700),
@@ -66,7 +66,7 @@ test('Crypto: Audit metadata redaction strips secrets recursively', () => {
   assert.equal(sanitized.rawToken, '[REDACTED]');
   assert.deepEqual(sanitized.nested, {
     cookie: '[REDACTED]',
-    phone_raw: '[REDACTED]',
+    password: '[REDACTED]',
     safeField: 'kept',
   });
   assert.equal((sanitized.longNote as string).length, 503);
