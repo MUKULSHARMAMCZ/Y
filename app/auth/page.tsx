@@ -3,16 +3,18 @@
 import React, { Suspense, useEffect, useState } from 'react';
 import Link from 'next/link';
 import { useRouter, useSearchParams } from 'next/navigation';
-import { Eye, EyeOff, Loader2 } from 'lucide-react';
+import { Eye, EyeOff, Loader2, CheckCircle2 } from 'lucide-react';
+import { motion, AnimatePresence } from 'motion/react';
 import { AppShell } from '../../src/components/AppShell';
 import { useApp } from '../../src/components/AppProvider';
 import { apiFetch } from '../../src/lib/client-api';
+import { DURATION, EASE_OUT, SPRING_SOFT } from '../../src/lib/motion-tokens';
 
 type AuthView = 'SIGN_IN' | 'REGISTER' | 'FORGOT';
 
 const VIEW_COPY: Record<AuthView, { title: string; subtitle: string }> = {
   SIGN_IN: {
-    title: 'Sign in to Project Y',
+    title: 'Sign in to Project y',
     subtitle: 'Welcome back. Pick up the conversation where you left it.',
   },
   REGISTER: {
@@ -45,6 +47,7 @@ function AuthPageInner() {
   const [ageConfirmed, setAgeConfirmed] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [errorCount, setErrorCount] = useState(0);
   const [forgotMessage, setForgotMessage] = useState<string | null>(null);
 
   useEffect(() => {
@@ -74,6 +77,7 @@ function AuthPageInner() {
     setBusy(false);
     if (!res.ok) {
       setError(res.data.error || 'Sign-in failed.');
+      setErrorCount((c) => c + 1);
       return;
     }
     await finishSignIn();
@@ -90,6 +94,7 @@ function AuthPageInner() {
     setBusy(false);
     if (!res.ok) {
       setError(res.data.error || 'Could not create your account.');
+      setErrorCount((c) => c + 1);
       return;
     }
     await finishSignIn();
@@ -106,6 +111,7 @@ function AuthPageInner() {
     setBusy(false);
     if (!res.ok) {
       setError(res.data.error || 'Could not process your request.');
+      setErrorCount((c) => c + 1);
       return;
     }
     setForgotMessage(
@@ -124,21 +130,44 @@ function AuthPageInner() {
 
   return (
     <AppShell>
-      <div className="px-4 sm:px-8 py-8 space-y-6 max-w-lg w-full">
-        <div className="space-y-2 border-b border-[#E6E3DC] dark:border-[#24262B] pb-6">
-          <h1 className="font-display text-2xl sm:text-3xl font-semibold tracking-tight text-[#141413] dark:text-[#F2F1ED]">
-            {title}
-          </h1>
-          <p className="text-sm text-[#575652] dark:text-[#A1A19D] leading-relaxed">{subtitle}</p>
-        </div>
+      <motion.div
+        layout
+        transition={SPRING_SOFT}
+        className="px-4 sm:px-8 py-8 space-y-6 max-w-lg w-full"
+      >
+        <AnimatePresence mode="wait">
+          <motion.div
+            key={view}
+            initial={{ opacity: 0, y: 6 }}
+            animate={{ opacity: 1, y: 0 }}
+            exit={{ opacity: 0, y: -6 }}
+            transition={{ duration: DURATION.base, ease: EASE_OUT }}
+            className="space-y-6"
+          >
+            <div className="space-y-2 border-b border-[#E6E3DC] dark:border-[#24262B] pb-6">
+              <h1 className="font-display text-2xl sm:text-3xl font-semibold tracking-tight text-[#141413] dark:text-[#F2F1ED]">
+                {title}
+              </h1>
+              <p className="text-sm text-[#575652] dark:text-[#A1A19D] leading-relaxed">{subtitle}</p>
+            </div>
 
-        {error && (
-          <p role="alert" className="text-xs text-[#9A3412] dark:text-[#F87171]">
-            {error}
-          </p>
-        )}
+            <AnimatePresence>
+              {error && (
+                <motion.p
+                  key="auth-error"
+                  role="alert"
+                  initial={{ opacity: 0, y: -4 }}
+                  animate={{ opacity: 1, y: 0 }}
+                  exit={{ opacity: 0, y: -4 }}
+                  transition={{ duration: DURATION.fast, ease: EASE_OUT }}
+                  className="text-xs text-[#9A3412] dark:text-[#F87171]"
+                >
+                  {error}
+                </motion.p>
+              )}
+            </AnimatePresence>
 
-        {view === 'SIGN_IN' && (
+            {view === 'SIGN_IN' && (
           <form onSubmit={handleSignIn} className="space-y-5">
             <div className="space-y-1.5">
               <label htmlFor="signin-email" className="block text-xs font-semibold">
@@ -182,10 +211,18 @@ function AuthPageInner() {
               </div>
             </div>
 
-            <button type="submit" disabled={busy} className={primaryButton}>
+            <motion.button
+              key={`signin-${errorCount}`}
+              type="submit"
+              disabled={busy}
+              whileTap={{ scale: 0.98 }}
+              animate={errorCount > 0 ? { x: [0, -6, 6, -4, 4, 0] } : undefined}
+              transition={{ duration: 0.36 }}
+              className={primaryButton}
+            >
               {busy && <Loader2 className="w-4 h-4 animate-spin" />}
               <span>{busy ? 'Signing in…' : 'Sign in'}</span>
-            </button>
+            </motion.button>
 
             <div className="flex items-center justify-between gap-4">
               <button type="button" onClick={() => switchView('FORGOT')} className={linkButtonClass}>
@@ -255,16 +292,26 @@ function AuthPageInner() {
               <label htmlFor="reg-password" className="block text-xs font-semibold">
                 Password
               </label>
-              <input
-                id="reg-password"
-                type="password"
-                required
-                minLength={10}
-                autoComplete="new-password"
-                value={password}
-                onChange={(e) => setPassword(e.target.value)}
-                className={inputClass}
-              />
+              <div className="relative">
+                <input
+                  id="reg-password"
+                  type={showPassword ? 'text' : 'password'}
+                  required
+                  minLength={10}
+                  autoComplete="new-password"
+                  value={password}
+                  onChange={(e) => setPassword(e.target.value)}
+                  className={`${inputClass} pr-11`}
+                />
+                <button
+                  type="button"
+                  onClick={() => setShowPassword((prev) => !prev)}
+                  aria-label={showPassword ? 'Hide password' : 'Show password'}
+                  className="absolute right-0 top-0 h-full min-w-[44px] inline-flex items-center justify-center text-[#575652] dark:text-[#A1A19D]"
+                >
+                  {showPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                </button>
+              </div>
               <p className="text-xs text-[#575652] dark:text-[#A1A19D]">At least 10 characters.</p>
             </div>
 
@@ -286,10 +333,18 @@ function AuthPageInner() {
               </span>
             </label>
 
-            <button type="submit" disabled={busy} className={primaryButton}>
+            <motion.button
+              key={`register-${errorCount}`}
+              type="submit"
+              disabled={busy}
+              whileTap={{ scale: 0.98 }}
+              animate={errorCount > 0 ? { x: [0, -6, 6, -4, 4, 0] } : undefined}
+              transition={{ duration: 0.36 }}
+              className={primaryButton}
+            >
               {busy && <Loader2 className="w-4 h-4 animate-spin" />}
               <span>{busy ? 'Creating account…' : 'Create account'}</span>
-            </button>
+            </motion.button>
 
             <div>
               <button type="button" onClick={() => switchView('SIGN_IN')} className={linkButtonClass}>
@@ -302,10 +357,32 @@ function AuthPageInner() {
         {view === 'FORGOT' &&
           (forgotMessage ? (
             <div className="space-y-5">
-              <p className="text-sm text-[#141413] dark:text-[#F2F1ED] leading-relaxed">{forgotMessage}</p>
-              <button type="button" onClick={() => switchView('SIGN_IN')} className={primaryButton}>
+              <div className="flex items-start gap-3">
+                <motion.div
+                  initial={{ scale: 0.8, opacity: 0 }}
+                  animate={{ scale: 1, opacity: 1 }}
+                  transition={{ duration: DURATION.base, ease: EASE_OUT }}
+                  className="shrink-0 mt-0.5 text-[#141413] dark:text-[#F2F1ED]"
+                >
+                  <CheckCircle2 className="w-5 h-5" />
+                </motion.div>
+                <motion.p
+                  initial={{ opacity: 0 }}
+                  animate={{ opacity: 1 }}
+                  transition={{ duration: DURATION.base, delay: 0.08, ease: EASE_OUT }}
+                  className="text-sm text-[#141413] dark:text-[#F2F1ED] leading-relaxed"
+                >
+                  {forgotMessage}
+                </motion.p>
+              </div>
+              <motion.button
+                type="button"
+                whileTap={{ scale: 0.98 }}
+                onClick={() => switchView('SIGN_IN')}
+                className={primaryButton}
+              >
                 Back to sign in
-              </button>
+              </motion.button>
             </div>
           ) : (
             <form onSubmit={handleForgot} className="space-y-5">
@@ -326,10 +403,18 @@ function AuthPageInner() {
                 />
               </div>
 
-              <button type="submit" disabled={busy} className={primaryButton}>
+              <motion.button
+                key={`forgot-${errorCount}`}
+                type="submit"
+                disabled={busy}
+                whileTap={{ scale: 0.98 }}
+                animate={errorCount > 0 ? { x: [0, -6, 6, -4, 4, 0] } : undefined}
+                transition={{ duration: 0.36 }}
+                className={primaryButton}
+              >
                 {busy && <Loader2 className="w-4 h-4 animate-spin" />}
                 <span>{busy ? 'Sending link…' : 'Send reset link'}</span>
-              </button>
+              </motion.button>
 
               <div>
                 <button type="button" onClick={() => switchView('SIGN_IN')} className={linkButtonClass}>
@@ -338,7 +423,9 @@ function AuthPageInner() {
               </div>
             </form>
           ))}
-      </div>
+          </motion.div>
+        </AnimatePresence>
+      </motion.div>
     </AppShell>
   );
 }

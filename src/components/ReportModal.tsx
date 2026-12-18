@@ -1,12 +1,14 @@
 'use client';
 
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
+import { motion } from 'motion/react';
 import { ShieldAlert, X } from 'lucide-react';
 import {
   PROHIBITED_CATEGORIES,
   type ReportCategoryCode,
 } from '../lib/domain/policy';
 import { apiFetch } from '../lib/client-api';
+import { DURATION, EASE_OUT, SPRING_SOFT } from '../lib/motion-tokens';
 
 interface ReportModalProps {
   targetType: 'POST' | 'USER';
@@ -30,6 +32,41 @@ export function ReportModal({
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [submittedId, setSubmittedId] = useState<string | null>(null);
+
+  // sm breakpoint is 640px. Default to mobile on first render, then hydrate
+  // from the real media query so the enter animation isn't wrong for one frame.
+  const [isDesktop, setIsDesktop] = useState(false);
+  useEffect(() => {
+    const media = window.matchMedia('(min-width: 640px)');
+    const update = () => setIsDesktop(media.matches);
+    update();
+    media.addEventListener('change', update);
+    return () => media.removeEventListener('change', update);
+  }, []);
+
+  // Lock body scroll while the modal is mounted, restore on unmount.
+  useEffect(() => {
+    document.body.style.overflow = 'hidden';
+    return () => {
+      document.body.style.overflow = '';
+    };
+  }, []);
+
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        onClose();
+      }
+    };
+    document.addEventListener('keydown', onKeyDown);
+    return () => document.removeEventListener('keydown', onKeyDown);
+  }, [onClose]);
+
+  const handleBackdropClick = (e: React.MouseEvent) => {
+    if (e.target === e.currentTarget) {
+      onClose();
+    }
+  };
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -63,13 +100,41 @@ export function ReportModal({
   };
 
   return (
-    <div
+    <motion.div
       role="dialog"
       aria-modal="true"
       aria-labelledby="report-modal-title"
+      initial={{ opacity: 0 }}
+      animate={{ opacity: 1 }}
+      transition={{ duration: DURATION.base }}
       className="fixed inset-0 z-50 bg-black/60 backdrop-blur-xs flex items-end sm:items-center justify-center sm:p-4"
+      onClick={handleBackdropClick}
     >
-      <div className="w-full max-w-lg max-h-[92dvh] overflow-y-auto overscroll-contain rounded-t-2xl sm:rounded-xl bg-white dark:bg-[#15171A] border border-[#E6E3DC] dark:border-[#262930] shadow-xl pb-safe">
+      <motion.div
+        className={`w-full max-h-[${isDesktop ? '92dvh' : '88vh'}] overflow-y-auto overscroll-contain rounded-t-2xl sm:rounded-xl bg-white dark:bg-[#15171A] border border-[#E6E3DC] dark:border-[#262930] shadow-xl ${isDesktop ? 'max-w-lg' : ''} pb-safe`}
+        {...(isDesktop
+          ? {
+              initial: { opacity: 0, scale: 0.96 },
+              animate: { opacity: 1, scale: 1 },
+              transition: { duration: DURATION.base, ease: EASE_OUT },
+            }
+          : {
+              initial: { y: '100%' },
+              animate: { y: 0 },
+              transition: SPRING_SOFT,
+              drag: 'y',
+              dragConstraints: { top: 0, bottom: 0.4 },
+              dragElastic: { top: 0, bottom: 0.4 },
+              onDragEnd: (_event, info) => {
+                if (info.offset.y > 120 || info.velocity.y > 600) {
+                  onClose();
+                }
+              },
+            })}
+      >
+        <div className="flex justify-center pt-2 pb-1">
+          <div className="w-9 h-1 shrink-0 rounded-full bg-[#B9B4AB] dark:bg-[#4A474E]" />
+        </div>
         <div className="px-5 py-4 border-b border-[#E6E3DC] dark:border-[#262930] flex items-center justify-between">
           <div className="flex items-center gap-2">
             <ShieldAlert className="w-4 h-4 text-[#9A3412] dark:text-[#F87171]" />
@@ -183,7 +248,7 @@ export function ReportModal({
             </form>
           )}
         </div>
-      </div>
-    </div>
+      </motion.div>
+    </motion.div>
   );
 }

@@ -15,7 +15,7 @@ export default function PolicyCharterPage() {
             Project y Public Charter · Policy-Based Human Governance
           </p>
           <h1 className="font-display text-3xl sm:text-4xl font-semibold tracking-tight text-[#141413] dark:text-[#F2F1ED]">
-            Open Expression &amp; Cryptographic Ownership
+            Open Expression &amp; Human Moderation
           </h1>
           <p className="text-sm text-[#575652] dark:text-[#A1A19D] leading-relaxed">
             Project y is engineered so citizens can debate controversial political,

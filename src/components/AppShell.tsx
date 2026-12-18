@@ -1,8 +1,9 @@
 'use client';
 
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import Link from 'next/link';
 import { usePathname, useRouter } from 'next/navigation';
+import { AnimatePresence, motion, MotionConfig } from 'motion/react';
 import {
   Bell,
   Bookmark,
@@ -17,10 +18,14 @@ import {
   ShieldCheck,
   Sun,
   User,
+  UserPlus,
   WifiOff,
 } from 'lucide-react';
 import { useApp } from './AppProvider';
 import { BrandLockup } from './BrandMark';
+import { DURATION, EASE_OUT, SPRING_SNAPPY } from '../lib/motion-tokens';
+
+let brandAnimated = false;
 
 export interface TrendingTag {
   id: string;
@@ -48,6 +53,10 @@ export function AppShell({
   const [pendingNav, setPendingNav] = useState<{ href: string; fromPath: string } | null>(null);
   const effectivePath =
     pendingNav && pendingNav.fromPath === pathname ? pendingNav.href : pathname;
+
+  useEffect(() => {
+    brandAnimated = true;
+  }, []);
 
   const handleQuickSearch = (e: React.FormEvent) => {
     e.preventDefault();
@@ -87,17 +96,25 @@ export function AppShell({
   ].filter((item) => item.show);
 
   return (
+    <MotionConfig reducedMotion="user">
     <div className="min-h-screen bg-[#FAF9F6] text-[#141413] dark:bg-[#0D0E10] dark:text-[#F2F1ED]">
       {/* Offline Banner */}
-      {!isOnline && (
-        <div
-          role="status"
-          className="bg-[#9A3412] text-white px-4 py-2 text-xs font-medium flex items-center justify-center gap-2"
-        >
-          <WifiOff className="w-3.5 h-3.5 shrink-0" />
-          <span>You are offline. Changes will not be saved until connection returns.</span>
-        </div>
-      )}
+      <AnimatePresence>
+        {!isOnline && (
+          <motion.div
+            key="offline-banner"
+            role="status"
+            initial={{ y: '-100%', opacity: 0 }}
+            animate={{ y: 0, opacity: 1 }}
+            exit={{ y: '-100%', opacity: 0 }}
+            transition={{ duration: DURATION.base, ease: EASE_OUT }}
+            className="bg-[#9A3412] text-white px-4 py-2 text-xs font-medium flex items-center justify-center gap-2"
+          >
+            <WifiOff className="w-3.5 h-3.5 shrink-0" />
+            <span>You are offline. Changes will not be saved until connection returns.</span>
+          </motion.div>
+        )}
+      </AnimatePresence>
 
       {/* Mobile Compact Top Header (52px height -> stays well under 15% mobile sticky cap with bottom nav) */}
       <header className="lg:hidden sticky top-0 z-30 box-content h-[52px] pt-safe px-4 bg-[#FAF9F6]/95 dark:bg-[#0D0E10]/95 backdrop-blur-md border-b border-[#E6E3DC] dark:border-[#24262B] flex items-center justify-between gap-4">
@@ -106,7 +123,7 @@ export function AppShell({
           aria-label="Project y home"
           className="inline-flex items-center whitespace-nowrap shrink-0"
         >
-          <BrandLockup size="sm" />
+          <BrandLockup size="sm" animateIn={!brandAnimated} />
         </Link>
         <div className="flex items-center gap-1 shrink-0">
           <button
@@ -150,7 +167,7 @@ export function AppShell({
                 aria-label="Project y home"
                 className="inline-flex items-center whitespace-nowrap shrink-0"
               >
-                <BrandLockup size="md" />
+                <BrandLockup size="md" animateIn={!brandAnimated} />
               </Link>
               <button
                 type="button"
@@ -179,18 +196,26 @@ export function AppShell({
                         setPendingNav({ href: item.href, fromPath: pathname });
                       }
                     }}
-                    className={`flex items-center justify-between px-3 py-2.5 rounded-lg text-sm transition-colors whitespace-nowrap ${
+                    className={`relative flex items-center justify-between px-3 py-2.5 rounded-lg text-sm transition-colors whitespace-nowrap ${
                       active
-                        ? 'font-semibold text-[#141413] dark:text-white bg-[#EFECE6] dark:bg-[#1A1C20]'
+                        ? 'font-semibold text-[#141413] dark:text-white'
                         : 'font-medium text-[#575652] dark:text-[#A1A19D] hover:text-[#141413] dark:hover:text-white hover:bg-[#EFECE6]/60 dark:hover:bg-[#1A1C20]/60'
                     }`}
                   >
-                    <span className="flex items-center gap-3 min-w-0">
+                    {active && (
+                      <motion.span
+                        layoutId="sidebar-active"
+                        transition={SPRING_SNAPPY}
+                        className="absolute inset-0 rounded-lg bg-[#EFECE6] dark:bg-[#1A1C20]"
+                        aria-hidden="true"
+                      />
+                    )}
+                    <span className="relative z-10 flex items-center gap-3 min-w-0">
                       <Icon className="w-[18px] h-[18px] shrink-0" />
                       <span className="truncate">{item.label}</span>
                     </span>
                     {item.badge ? (
-                      <span className="text-xs font-mono font-semibold text-[#1E40AF] dark:text-[#60A5FA] tabular-nums">
+                      <span className="relative z-10 text-xs font-mono font-semibold text-[#1E40AF] dark:text-[#60A5FA] tabular-nums">
                         {item.badge}
                       </span>
                     ) : null}
@@ -314,16 +339,23 @@ export function AppShell({
               Platform Charter
             </h2>
             <p>
-              Chronological feeds without opaque algorithmic ranking. Sign in or
-              create an account to post, reply and follow people.
+              Chronological feeds without opaque algorithmic ranking.
+              {!user && (
+                <>
+                  {' '}
+                  Sign in or create an account to post, reply and follow people.
+                </>
+              )}
             </p>
             <div className="flex flex-wrap items-center gap-x-3 gap-y-1 pt-1">
               <Link href="/policy" className="underline underline-offset-4 hover:text-[#141413] dark:hover:text-white">
                 Content Policy
               </Link>
-              <Link href="/auth" className="underline underline-offset-4 hover:text-[#141413] dark:hover:text-white">
-                Sign in
-              </Link>
+              {!user && (
+                <Link href="/auth" className="underline underline-offset-4 hover:text-[#141413] dark:hover:text-white">
+                  Sign in
+                </Link>
+              )}
             </div>
             <p className="pt-2">© {new Date().getFullYear()} Project y · By vexdev</p>
           </section>
@@ -342,13 +374,27 @@ export function AppShell({
             if (pathname !== '/') setPendingNav({ href: '/', fromPath: pathname });
           }}
           aria-label="Home feed"
-          className={`min-h-[44px] flex flex-col items-center justify-center gap-0.5 text-[11px] font-medium ${
+          className={`relative min-h-[44px] flex flex-col items-center justify-center gap-0.5 text-[11px] font-medium ${
             effectivePath === '/'
               ? 'text-[#1E40AF] dark:text-[#60A5FA]'
               : 'text-[#6B6A65] dark:text-[#969691]'
           }`}
         >
-          <Home className="w-5 h-5" />
+          {effectivePath === '/' && (
+            <motion.span
+              layoutId="mobile-nav-indicator"
+              transition={SPRING_SNAPPY}
+              className="absolute top-0 left-1/2 -translate-x-1/2 w-5 h-[3px] rounded-full bg-[#1E40AF] dark:bg-[#60A5FA]"
+              aria-hidden="true"
+            />
+          )}
+          <motion.span
+            animate={{ y: effectivePath === '/' ? -1 : 0 }}
+            transition={SPRING_SNAPPY}
+            className="inline-flex"
+          >
+            <Home className="w-5 h-5" />
+          </motion.span>
           <span>Home</span>
         </Link>
         <Link
@@ -360,13 +406,27 @@ export function AppShell({
             }
           }}
           aria-label="Search"
-          className={`min-h-[44px] flex flex-col items-center justify-center gap-0.5 text-[11px] font-medium ${
+          className={`relative min-h-[44px] flex flex-col items-center justify-center gap-0.5 text-[11px] font-medium ${
             effectivePath.startsWith('/search')
               ? 'text-[#1E40AF] dark:text-[#60A5FA]'
               : 'text-[#6B6A65] dark:text-[#969691]'
           }`}
         >
-          <Search className="w-5 h-5" />
+          {effectivePath.startsWith('/search') && (
+            <motion.span
+              layoutId="mobile-nav-indicator"
+              transition={SPRING_SNAPPY}
+              className="absolute top-0 left-1/2 -translate-x-1/2 w-5 h-[3px] rounded-full bg-[#1E40AF] dark:bg-[#60A5FA]"
+              aria-hidden="true"
+            />
+          )}
+          <motion.span
+            animate={{ y: effectivePath.startsWith('/search') ? -1 : 0 }}
+            transition={SPRING_SNAPPY}
+            className="inline-flex"
+          >
+            <Search className="w-5 h-5" />
+          </motion.span>
           <span>Search</span>
         </Link>
         <Link
@@ -374,9 +434,13 @@ export function AppShell({
           aria-label={user ? 'Compose a post' : 'Sign in'}
           className="min-h-[44px] flex flex-col items-center justify-center gap-0.5 text-[11px] font-semibold text-[#141413] dark:text-[#F2F1ED]"
         >
-          <span className="w-11 h-7 -mt-1 rounded-full inline-flex items-center justify-center bg-[#1E40AF] text-white shadow-sm shadow-[#1E40AF]/30 dark:bg-[#3B82F6] active:scale-95 transition-transform">
+          <motion.span
+            whileTap={{ scale: 0.92 }}
+            transition={SPRING_SNAPPY}
+            className="w-11 h-7 -mt-1 rounded-full inline-flex items-center justify-center bg-[#1E40AF] text-white shadow-sm shadow-[#1E40AF]/30 dark:bg-[#3B82F6]"
+          >
             {user ? <PenSquare className="w-[18px] h-[18px]" /> : <LogIn className="w-[18px] h-[18px]" />}
-          </span>
+          </motion.span>
           <span>{user ? 'Post' : 'Sign in'}</span>
         </Link>
         <Link
@@ -387,34 +451,83 @@ export function AppShell({
               setPendingNav({ href: '/notifications', fromPath: pathname });
             }
           }}
-          aria-label="Notifications"
-          className={`min-h-[44px] flex flex-col items-center justify-center gap-0.5 text-[11px] font-medium relative ${
+          aria-label={
+            unreadNotifications > 0
+              ? `Notifications, ${unreadNotifications} unread`
+              : 'Notifications'
+          }
+          className={`relative min-h-[44px] flex flex-col items-center justify-center gap-0.5 text-[11px] font-medium ${
             effectivePath.startsWith('/notifications')
               ? 'text-[#1E40AF] dark:text-[#60A5FA]'
               : 'text-[#6B6A65] dark:text-[#969691]'
           }`}
         >
-          <Bell className="w-5 h-5" />
-          <span>Alerts{unreadNotifications > 0 ? ` (${unreadNotifications})` : ''}</span>
+          {effectivePath.startsWith('/notifications') && (
+            <motion.span
+              layoutId="mobile-nav-indicator"
+              transition={SPRING_SNAPPY}
+              className="absolute top-0 left-1/2 -translate-x-1/2 w-5 h-[3px] rounded-full bg-[#1E40AF] dark:bg-[#60A5FA]"
+              aria-hidden="true"
+            />
+          )}
+          <motion.span
+            animate={{ y: effectivePath.startsWith('/notifications') ? -1 : 0 }}
+            transition={SPRING_SNAPPY}
+            className="relative inline-flex"
+          >
+            <Bell className="w-5 h-5" />
+            {unreadNotifications > 0 && (
+              <motion.span
+                key={unreadNotifications}
+                initial={{ scale: 0.6, opacity: 0 }}
+                animate={{ scale: [0.6, 1.15, 1], opacity: 1 }}
+                transition={{ duration: DURATION.base, ease: EASE_OUT }}
+                className="absolute -top-1 -right-2 min-w-[16px] h-4 rounded-full bg-[#9A3412] text-white text-[10px] font-semibold px-1 inline-flex items-center justify-center tabular-nums leading-none"
+              >
+                {unreadNotifications > 99 ? '99+' : unreadNotifications}
+              </motion.span>
+            )}
+          </motion.span>
+          <span>Alerts</span>
         </Link>
         <Link
-          href={user ? `/u/${user.username}` : '/auth'}
+          href={user ? `/u/${user.username}` : '/auth?mode=register'}
           prefetch={true}
           onClick={() => {
-            const target = user ? `/u/${user.username}` : '/auth';
+            const target = user ? `/u/${user.username}` : '/auth?mode=register';
             if (pathname !== target) setPendingNav({ href: target, fromPath: pathname });
           }}
-          aria-label={user ? 'My profile' : 'Sign in'}
-          className={`min-h-[44px] flex flex-col items-center justify-center gap-0.5 text-[11px] font-medium ${
-            effectivePath.startsWith('/u/') || effectivePath === '/auth'
+          aria-label={user ? 'My profile' : 'Create account'}
+          className={`relative min-h-[44px] flex flex-col items-center justify-center gap-0.5 text-[11px] font-medium ${
+            effectivePath.startsWith('/u/') || effectivePath === '/auth?mode=register'
               ? 'text-[#1E40AF] dark:text-[#60A5FA]'
               : 'text-[#6B6A65] dark:text-[#969691]'
           }`}
         >
-          <User className="w-5 h-5" />
-          <span>{user ? 'Profile' : 'Sign in'}</span>
+          {(effectivePath.startsWith('/u/') || effectivePath === '/auth?mode=register') && (
+            <motion.span
+              layoutId="mobile-nav-indicator"
+              transition={SPRING_SNAPPY}
+              className="absolute top-0 left-1/2 -translate-x-1/2 w-5 h-[3px] rounded-full bg-[#1E40AF] dark:bg-[#60A5FA]"
+              aria-hidden="true"
+            />
+          )}
+          <motion.span
+            animate={{
+              y:
+                effectivePath.startsWith('/u/') || effectivePath === '/auth?mode=register'
+                  ? -1
+                  : 0,
+            }}
+            transition={SPRING_SNAPPY}
+            className="inline-flex"
+          >
+            {user ? <User className="w-5 h-5" /> : <UserPlus className="w-5 h-5" />}
+          </motion.span>
+          <span>{user ? 'Profile' : 'Join'}</span>
         </Link>
       </nav>
     </div>
+    </MotionConfig>
   );
 }

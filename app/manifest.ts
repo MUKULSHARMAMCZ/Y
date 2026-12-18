@@ -33,7 +33,7 @@ export default function manifest(): MetadataRoute.Manifest {
       },
     ],
     shortcuts: [
-      { name: 'New post', url: '/?compose=1' },
+      { name: 'New post', url: '/#compose' },
       { name: 'Notifications', url: '/notifications' },
       { name: 'Search', url: '/search' },
     ],

@@ -1,7 +1,8 @@
 'use client';
 
-import React, { useState } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import Link from 'next/link';
+import { motion, AnimatePresence } from 'motion/react';
 import {
   AlertTriangle,
   Bookmark,
@@ -10,14 +11,21 @@ import {
   ExternalLink,
   Flag,
   Heart,
+  Link2,
   MessageSquare,
+  MoreHorizontal,
+  Quote,
   Repeat2,
-  Share2,
   Trash2,
 } from 'lucide-react';
 import type { HydratedPost } from '../services/post.service';
 import { apiFetch, formatRelativeTime } from '../lib/client-api';
 import { useApp } from './AppProvider';
+import {
+  EASE_OUT,
+  DURATION,
+  SPRING_SNAPPY,
+} from '../lib/motion-tokens';
 
 interface PostCardProps {
   post: HydratedPost;
@@ -88,6 +96,52 @@ function renderRichText(
   });
 }
 
+function BurstDots() {
+  const dots = Array.from({ length: 6 }, (_, i) => i);
+  return (
+    <>
+      {dots.map((_, i) => {
+        const angle = (i / 6) * Math.PI * 2;
+        const distance = 12;
+        const x = Math.cos(angle) * distance;
+        const y = Math.sin(angle) * distance;
+        return (
+          <motion.span
+            key={i}
+            className="w-[3px] h-[3px] rounded-full bg-[#C2410C] dark:bg-[#F97316] pointer-events-none"
+            initial={{ scale: 0, opacity: 1 }}
+            animate={{ x, y, scale: 1, opacity: 0 }}
+            transition={{ duration: 0.45, ease: EASE_OUT }}
+            style={{ left: '50%', top: '50%', marginLeft: -1.5, marginTop: -1.5 }}
+          />
+        );
+      })}
+    </>
+  );
+}
+
+function CountDisplay({
+  count,
+}: {
+  count: number;
+}) {
+  return (
+    <AnimatePresence mode="popLayout" initial={false}>
+      <motion.span
+        key={count}
+        initial={{ y: 8, opacity: 0 }}
+        animate={{ y: 0, opacity: 1 }}
+        exit={{ y: -8, opacity: 0 }}
+        transition={{ duration: DURATION.fast, ease: EASE_OUT }}
+        className="inline-grid tabular-nums text-xs"
+        style={{ overflow: 'hidden', minWidth: '1ch' }}
+      >
+        {count}
+      </motion.span>
+    </AnimatePresence>
+  );
+}
+
 export function PostCard({
   post,
   onUpdated,
@@ -105,12 +159,40 @@ export function PostCard({
   const [actionError, setActionError] = useState<string | null>(null);
   const [copied, setCopied] = useState(false);
 
+  const [likeAnimKey, setLikeAnimKey] = useState(0);
+  const [bookmarkAnimKey, setBookmarkAnimKey] = useState(0);
+  const [moreOpen, setMoreOpen] = useState(false);
+  const moreMenuRef = useRef<HTMLDivElement>(null);
+
   const initials = localPost.author.displayName
     .split(' ')
     .map((s) => s[0])
     .join('')
     .slice(0, 2)
     .toUpperCase();
+
+  useEffect(() => {
+    if (!moreOpen) return;
+    const handlePointerDown = (e: PointerEvent) => {
+      if (
+        moreMenuRef.current &&
+        !moreMenuRef.current.contains(e.target as Node)
+      ) {
+        setMoreOpen(false);
+      }
+    };
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        setMoreOpen(false);
+      }
+    };
+    document.addEventListener('pointerdown', handlePointerDown);
+    document.addEventListener('keydown', handleKeyDown);
+    return () => {
+      document.removeEventListener('pointerdown', handlePointerDown);
+      document.removeEventListener('keydown', handleKeyDown);
+    };
+  }, [moreOpen]);
 
   const handleInteract = async (type: 'LIKE' | 'REPOST' | 'BOOKMARK') => {
     if (!user) {
@@ -153,6 +235,16 @@ export function PostCard({
             : localPost.viewerState.bookmarked,
       },
     };
+    if (type === 'LIKE' && res.data.active && !localPost.viewerState.liked) {
+      setLikeAnimKey((k) => k + 1);
+    }
+    if (
+      type === 'BOOKMARK' &&
+      res.data.active &&
+      !localPost.viewerState.bookmarked
+    ) {
+      setBookmarkAnimKey((k) => k + 1);
+    }
     setLocalPost(updated);
     onUpdated?.(updated);
   };
@@ -414,129 +506,259 @@ export function PostCard({
             </p>
           )}
 
-          {/* Action Bar (40px+ touch targets on mobile, tabular counts) */}
-          <div className="mt-3 -ml-2 flex flex-wrap items-center justify-between gap-1 text-[#6B6A65] dark:text-[#969691]">
-            <div className="flex items-center gap-1 sm:gap-2">
+          {/* Action Bar - Single row on mobile: primary left, secondary right */}
+          <div className="mt-3 flex items-center justify-between gap-2 text-[#6B6A65] dark:text-[#969691]">
+            <div className="flex items-center gap-0 sm:gap-2">
               <Link
                 href={`/post/${localPost.id}`}
                 aria-label={`Reply to ${localPost.author.username} (${localPost.repliesCount} replies)`}
-                className="min-h-[40px] px-2 inline-flex items-center gap-1.5 rounded-lg hover:bg-[#EFECE6] dark:hover:bg-[#1C1E22] hover:text-[#141413] dark:hover:text-white transition-colors text-xs tabular-nums"
+                className="min-h-[40px] min-w-[40px] inline-flex items-center justify-center gap-1.5 rounded-lg hover:bg-[#EFECE6] dark:hover:bg-[#1C1E22] hover:text-[#141413] dark:hover:text-white transition-colors text-xs tabular-nums px-2 active:scale-[0.9]"
               >
                 <MessageSquare className="w-4 h-4 shrink-0" />
-                <span>{localPost.repliesCount}</span>
+                <CountDisplay count={localPost.repliesCount} />
               </Link>
 
-              <button
+              <motion.button
                 type="button"
                 onClick={() => handleInteract('REPOST')}
                 disabled={busyAction === 'REPOST'}
                 aria-pressed={localPost.viewerState.reposted}
                 aria-label={`Repost ${localPost.author.username}'s post (${localPost.repostsCount})`}
-                className={`min-h-[40px] px-2 inline-flex items-center gap-1.5 rounded-lg hover:bg-[#EFECE6] dark:hover:bg-[#1C1E22] transition-colors text-xs tabular-nums ${
+                className={`min-h-[40px] min-w-[40px] inline-flex items-center justify-center gap-1.5 rounded-lg transition-colors text-xs tabular-nums px-2 ${
                   localPost.viewerState.reposted
                     ? 'text-[#15803D] dark:text-[#4ADE80] font-semibold'
-                    : 'hover:text-[#141413] dark:hover:text-white'
+                    : 'hover:bg-[#EFECE6] dark:hover:bg-[#1C1E22] hover:text-[#141413] dark:hover:text-white'
                 }`}
+                whileTap={{ scale: 0.9 }}
               >
-                <Repeat2 className="w-4 h-4 shrink-0" />
-                <span>{localPost.repostsCount}</span>
-              </button>
+                <motion.span
+                  animate={{ rotate: localPost.viewerState.reposted ? 180 : 0 }}
+                  transition={SPRING_SNAPPY}
+                >
+                  <Repeat2 className="w-4 h-4 shrink-0" />
+                </motion.span>
+                <CountDisplay count={localPost.repostsCount} />
+              </motion.button>
 
-              <button
+              <motion.button
                 type="button"
                 onClick={() => handleInteract('LIKE')}
                 disabled={busyAction === 'LIKE'}
                 aria-pressed={localPost.viewerState.liked}
                 aria-label={`Like ${localPost.author.username}'s post (${localPost.likesCount})`}
-                className={`min-h-[40px] px-2 inline-flex items-center gap-1.5 rounded-lg hover:bg-[#EFECE6] dark:hover:bg-[#1C1E22] transition-colors text-xs tabular-nums ${
+                className={`min-h-[40px] min-w-[40px] inline-flex items-center justify-center gap-1.5 rounded-lg transition-colors text-xs tabular-nums px-2 ${
                   localPost.viewerState.liked
                     ? 'text-[#9A3412] dark:text-[#FB7185] font-semibold'
-                    : 'hover:text-[#141413] dark:hover:text-white'
+                    : 'hover:bg-[#EFECE6] dark:hover:bg-[#1C1E22] hover:text-[#141413] dark:hover:text-white'
                 }`}
+                whileTap={{ scale: 0.9 }}
               >
-                <Heart
-                  className={`w-4 h-4 shrink-0 ${
-                    localPost.viewerState.liked ? 'fill-current' : ''
-                  }`}
-                />
-                <span>{localPost.likesCount}</span>
-              </button>
+                <span className="relative inline-flex">
+                  <motion.span
+                    key={likeAnimKey}
+                    initial={{ scale: 1 }}
+                    animate={
+                      likeAnimKey > 0 && localPost.viewerState.liked
+                        ? { scale: [1, 1.25, 0.95, 1] }
+                        : { scale: 1 }
+                    }
+                    transition={{
+                      duration: 0.42,
+                      ease: EASE_OUT,
+                      times: [0, 0.3, 0.6, 1],
+                    }}
+                    style={{ display: 'inline-flex' }}
+                  >
+                    <Heart
+                      className={`w-4 h-4 shrink-0 ${
+                        localPost.viewerState.liked ? 'fill-current' : ''
+                      }`}
+                    />
+                  </motion.span>
+                  {likeAnimKey > 0 && localPost.viewerState.liked && (
+                    <span
+                      key={likeAnimKey}
+                      className="absolute inset-0 pointer-events-none"
+                    >
+                      <BurstDots />
+                    </span>
+                  )}
+                </span>
+                <CountDisplay count={localPost.likesCount} />
+              </motion.button>
 
-              <button
+              <motion.button
                 type="button"
                 onClick={() => handleInteract('BOOKMARK')}
                 disabled={busyAction === 'BOOKMARK'}
                 aria-pressed={localPost.viewerState.bookmarked}
                 aria-label={`Bookmark post by ${localPost.author.username}`}
-                className={`min-h-[40px] px-2 inline-flex items-center gap-1.5 rounded-lg hover:bg-[#EFECE6] dark:hover:bg-[#1C1E22] transition-colors text-xs ${
+                className={`min-h-[40px] min-w-[40px] inline-flex items-center justify-center rounded-lg transition-colors text-xs ${
                   localPost.viewerState.bookmarked
                     ? 'text-[#1E40AF] dark:text-[#60A5FA] font-semibold'
-                    : 'hover:text-[#141413] dark:hover:text-white'
+                    : 'hover:bg-[#EFECE6] dark:hover:bg-[#1C1E22] hover:text-[#141413] dark:hover:text-white'
                 }`}
+                whileTap={{ scale: 0.9 }}
               >
-                <Bookmark
-                  className={`w-4 h-4 shrink-0 ${
-                    localPost.viewerState.bookmarked ? 'fill-current' : ''
-                  }`}
-                />
-              </button>
+                <motion.span
+                  key={bookmarkAnimKey}
+                  initial={{ scale: 1 }}
+                  animate={
+                    bookmarkAnimKey > 0 && localPost.viewerState.bookmarked
+                      ? { scale: [1, 1.18, 1] }
+                      : { scale: 1 }
+                  }
+                  transition={{ duration: DURATION.base, ease: EASE_OUT }}
+                  style={{ display: 'inline-flex' }}
+                >
+                  <Bookmark
+                    className={`w-4 h-4 shrink-0 ${
+                      localPost.viewerState.bookmarked ? 'fill-current' : ''
+                    }`}
+                  />
+                </motion.span>
+              </motion.button>
 
               {onQuote && user && (
-                <button
+                <motion.button
                   type="button"
                   onClick={() => onQuote(localPost)}
-                  className="min-h-[40px] px-2 inline-flex items-center rounded-lg hover:bg-[#EFECE6] dark:hover:bg-[#1C1E22] hover:text-[#141413] dark:hover:text-white transition-colors text-xs whitespace-nowrap"
+                  aria-label={`Quote ${localPost.author.username}'s post`}
+                  className="min-h-[40px] min-w-[40px] inline-flex items-center justify-center gap-1.5 rounded-lg hover:bg-[#EFECE6] dark:hover:bg-[#1C1E22] hover:text-[#141413] dark:hover:text-white transition-colors text-xs whitespace-nowrap px-2"
+                  whileTap={{ scale: 0.9 }}
                 >
-                  Quote
-                </button>
+                  <Quote className="w-4 h-4 shrink-0" />
+                  <span className="hidden sm:inline">Quote</span>
+                </motion.button>
               )}
             </div>
 
             <div className="flex items-center gap-0.5">
-              <button
+              <motion.button
                 type="button"
                 onClick={handleShare}
                 aria-label="Copy link to post"
                 className="min-h-[40px] min-w-[40px] inline-flex items-center justify-center rounded-lg hover:bg-[#EFECE6] dark:hover:bg-[#1C1E22] hover:text-[#141413] dark:hover:text-white transition-colors"
+                whileTap={{ scale: 0.9 }}
               >
                 {copied ? (
                   <Check className="w-4 h-4 text-[#15803D]" />
                 ) : (
-                  <Share2 className="w-4 h-4" />
+                  <Link2 className="w-4 h-4" />
                 )}
-              </button>
+              </motion.button>
 
-              {localPost.viewerState.isAuthor && (
-                <>
-                  <button
+              <div className="hidden sm:flex items-center gap-0.5">
+                {localPost.viewerState.isAuthor && (
+                  <>
+                    <motion.button
+                      type="button"
+                      onClick={() => setEditing((v) => !v)}
+                      aria-label="Edit post"
+                      className="min-h-[40px] min-w-[40px] inline-flex items-center justify-center rounded-lg hover:bg-[#EFECE6] dark:hover:bg-[#1C1E22] hover:text-[#141413] dark:hover:text-white transition-colors"
+                      whileTap={{ scale: 0.9 }}
+                    >
+                      <Edit3 className="w-4 h-4" />
+                    </motion.button>
+                    <motion.button
+                      type="button"
+                      onClick={handleDelete}
+                      disabled={busyAction === 'DELETE'}
+                      aria-label="Delete post"
+                      className="min-h-[40px] min-w-[40px] inline-flex items-center justify-center rounded-lg hover:bg-[#FEE2E2] dark:hover:bg-[#3F1515] hover:text-[#9A3412] dark:hover:text-[#F87171] transition-colors"
+                      whileTap={{ scale: 0.9 }}
+                    >
+                      <Trash2 className="w-4 h-4" />
+                    </motion.button>
+                  </>
+                )}
+
+                {onReport && user && !localPost.viewerState.isAuthor && (
+                  <motion.button
                     type="button"
-                    onClick={() => setEditing((v) => !v)}
-                    aria-label="Edit post"
-                    className="min-h-[40px] min-w-[40px] inline-flex items-center justify-center rounded-lg hover:bg-[#EFECE6] dark:hover:bg-[#1C1E22] hover:text-[#141413] dark:hover:text-white transition-colors"
-                  >
-                    <Edit3 className="w-4 h-4" />
-                  </button>
-                  <button
-                    type="button"
-                    onClick={handleDelete}
-                    disabled={busyAction === 'DELETE'}
-                    aria-label="Delete post"
+                    onClick={() => onReport(localPost)}
+                    aria-label={`Report post by ${localPost.author.username}`}
                     className="min-h-[40px] min-w-[40px] inline-flex items-center justify-center rounded-lg hover:bg-[#FEE2E2] dark:hover:bg-[#3F1515] hover:text-[#9A3412] dark:hover:text-[#F87171] transition-colors"
+                    whileTap={{ scale: 0.9 }}
                   >
-                    <Trash2 className="w-4 h-4" />
-                  </button>
-                </>
-              )}
+                    <Flag className="w-4 h-4" />
+                  </motion.button>
+                )}
+              </div>
 
-              {onReport && user && !localPost.viewerState.isAuthor && (
-                <button
-                  type="button"
-                  onClick={() => onReport(localPost)}
-                  aria-label={`Report post by ${localPost.author.username}`}
-                  className="min-h-[40px] min-w-[40px] inline-flex items-center justify-center rounded-lg hover:bg-[#FEE2E2] dark:hover:bg-[#3F1515] hover:text-[#9A3412] dark:hover:text-[#F87171] transition-colors"
-                >
-                  <Flag className="w-4 h-4" />
-                </button>
+              {(localPost.viewerState.isAuthor ||
+                (onReport && user && !localPost.viewerState.isAuthor)) && (
+                <div ref={moreMenuRef} className="relative sm:hidden">
+                  <motion.button
+                    type="button"
+                    onClick={() => setMoreOpen((v) => !v)}
+                    aria-label="More actions"
+                    aria-haspopup="menu"
+                    aria-expanded={moreOpen}
+                    className="min-h-[40px] min-w-[40px] inline-flex items-center justify-center rounded-lg hover:bg-[#EFECE6] dark:hover:bg-[#1C1E22] hover:text-[#141413] dark:hover:text-white transition-colors"
+                    whileTap={{ scale: 0.9 }}
+                  >
+                    <MoreHorizontal className="w-4 h-4" />
+                  </motion.button>
+
+                  <AnimatePresence>
+                    {moreOpen && (
+                      <motion.div
+                        role="menu"
+                        initial={{ opacity: 0, y: -4, scale: 0.98 }}
+                        animate={{ opacity: 1, y: 0, scale: 1 }}
+                        exit={{ opacity: 0, y: -4, scale: 0.98 }}
+                        transition={{ duration: DURATION.fast, ease: EASE_OUT }}
+                        className="absolute right-0 top-full z-20 min-w-[176px] rounded-xl border border-[#E6E3DC] dark:border-[#24262B] bg-[#FAF9F6] dark:bg-[#15171A] shadow-lg py-1"
+                      >
+                        {localPost.viewerState.isAuthor && (
+                          <>
+                            <button
+                              type="button"
+                              role="menuitem"
+                              onClick={() => {
+                                setMoreOpen(false);
+                                setEditing((v) => !v);
+                              }}
+                              className="w-full min-h-[44px] px-3 inline-flex items-center gap-2.5 text-sm text-[#141413] dark:text-[#F3F4F6] hover:bg-[#EFECE6] dark:hover:bg-[#1C1E22] transition-colors text-left"
+                            >
+                              <Edit3 className="w-4 h-4 shrink-0" />
+                              <span>Edit</span>
+                            </button>
+                            <button
+                              type="button"
+                              role="menuitem"
+                              onClick={() => {
+                                setMoreOpen(false);
+                                handleDelete();
+                              }}
+                              disabled={busyAction === 'DELETE'}
+                              className="w-full min-h-[44px] px-3 inline-flex items-center gap-2.5 text-sm text-[#9A3412] dark:text-[#F87171] hover:bg-[#FEE2E2] dark:hover:bg-[#3F1515] transition-colors text-left"
+                            >
+                              <Trash2 className="w-4 h-4 shrink-0" />
+                              <span>Delete</span>
+                            </button>
+                          </>
+                        )}
+
+                        {onReport && user && !localPost.viewerState.isAuthor && (
+                          <button
+                            type="button"
+                            role="menuitem"
+                            onClick={() => {
+                              setMoreOpen(false);
+                              onReport(localPost);
+                            }}
+                            className="w-full min-h-[44px] px-3 inline-flex items-center gap-2.5 text-sm text-[#9A3412] dark:text-[#F87171] hover:bg-[#FEE2E2] dark:hover:bg-[#3F1515] transition-colors text-left"
+                          >
+                            <Flag className="w-4 h-4 shrink-0" />
+                            <span>Report</span>
+                          </button>
+                        )}
+                      </motion.div>
+                    )}
+                  </AnimatePresence>
+                </div>
               )}
             </div>
           </div>

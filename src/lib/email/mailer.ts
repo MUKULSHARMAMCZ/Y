@@ -83,7 +83,7 @@ function escapeHtml(value: string): string {
 }
 
 export function buildPasswordResetEmail(resetUrl: string): PasswordResetEmail {
-  const subject = 'Reset your Project Y password';
+  const subject = 'Reset your Project y password';
   const safeUrl = escapeHtml(resetUrl);
 
   const text = [
@@ -97,7 +97,7 @@ export function buildPasswordResetEmail(resetUrl: string): PasswordResetEmail {
 
   const html = [
     '<div style="font-family: -apple-system, BlinkMacSystemFont, \'Segoe UI\', Roboto, sans-serif; line-height: 1.5; color: #111827; max-width: 520px; margin: 0 auto; padding: 24px;">',
-    '<h2 style="margin: 0 0 16px; font-size: 20px; font-weight: 600;">Reset your Project Y password</h2>',
+    '<h2 style="margin: 0 0 16px; font-size: 20px; font-weight: 600;">Reset your Project y password</h2>',
     '<p style="margin: 0 0 16px;">Someone asked to reset the password for this account.</p>',
     '<p style="margin: 0 0 20px;">',
     `<a href="${safeUrl}" style="display: inline-block; background-color: #111827; color: #ffffff; text-decoration: none; padding: 10px 18px; border-radius: 6px; font-weight: 500;">Reset password</a>`,

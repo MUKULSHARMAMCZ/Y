@@ -14,6 +14,12 @@ import { AppShell } from '../../src/components/AppShell';
 import { useApp } from '../../src/components/AppProvider';
 import { apiFetch, formatRelativeTime } from '../../src/lib/client-api';
 import { getCached, setCached } from '../../src/lib/client-cache';
+import { motion } from 'motion/react';
+import {
+  DURATION,
+  EASE_OUT,
+  SPRING_SNAPPY,
+} from '../../src/lib/motion-tokens';
 
 interface NotificationItem {
   id: string;
@@ -89,7 +95,7 @@ export default function NotificationsPage() {
         <div>
           <h1 className="font-display text-2xl font-semibold">Notifications</h1>
           <p className="text-xs text-[#6B6A65] dark:text-[#969691] mt-0.5">
-            Social interactions, desktop login alerts, recovery notices, and moderation updates
+            Social interactions, sign-in alerts, recovery notices, and moderation updates
           </p>
         </div>
         {user && items.some((n) => !n.readAt) && (
@@ -128,16 +134,27 @@ export default function NotificationsPage() {
         </div>
       ) : (
         <div className="divide-y divide-[#E6E3DC] dark:divide-[#24262B]">
-          {items.map((n) => {
+          {items.map((n, index) => {
             const isSecurity = n.type.startsWith('SECURITY_');
             const isMod = n.type.startsWith('MODERATION_') || n.type === 'APPEAL_DECISION';
+            const entranceDelay = index < 10 ? index * 0.03 : 0;
             return (
-              <div
+              <motion.div
                 key={n.id}
-                className={`px-4 sm:px-6 py-4 flex items-start gap-3.5 ${
+                className={`relative px-4 sm:px-6 py-4 flex items-start gap-3.5 ${
                   !n.readAt ? 'bg-white dark:bg-[#15171A]' : ''
                 }`}
+                initial={{ opacity: 0, y: 6 }}
+                animate={{ opacity: 1, y: 0 }}
+                transition={{ duration: DURATION.base, ease: EASE_OUT, delay: entranceDelay }}
               >
+                <motion.div
+                  aria-hidden="true"
+                  className="absolute left-0 top-0 bottom-0 w-[3px] bg-[#1E40AF] dark:bg-[#60A5FA]"
+                  initial={{ scaleY: 0 }}
+                  animate={{ scaleY: n.readAt ? 0 : 1 }}
+                  transition={n.readAt ? { duration: DURATION.base, ease: EASE_OUT } : SPRING_SNAPPY}
+                />
                 <div className="mt-0.5 text-[#575652] dark:text-[#A1A19D] shrink-0">
                   {isSecurity ? (
                     <KeyRound className="w-4 h-4 text-[#1E40AF] dark:text-[#60A5FA]" />
@@ -186,7 +203,7 @@ export default function NotificationsPage() {
                     )}
                   </div>
                 </div>
-              </div>
+              </motion.div>
             );
           })}
         </div>

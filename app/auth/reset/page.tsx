@@ -3,10 +3,12 @@
 import React, { Suspense, useState } from 'react';
 import Link from 'next/link';
 import { useSearchParams } from 'next/navigation';
-import { Eye, EyeOff, Loader2 } from 'lucide-react';
+import { Eye, EyeOff, Loader2, CheckCircle2 } from 'lucide-react';
+import { motion, AnimatePresence } from 'motion/react';
 import { AppShell } from '../../../src/components/AppShell';
 import { useApp } from '../../../src/components/AppProvider';
 import { apiFetch } from '../../../src/lib/client-api';
+import { DURATION, EASE_OUT } from '../../../src/lib/motion-tokens';
 
 const inputClass =
   'w-full px-3.5 py-2.5 pr-10 rounded-lg border border-[#D8D4CB] dark:border-[#2E3138] bg-white dark:bg-[#15171A] text-base sm:text-sm';
@@ -81,9 +83,24 @@ function ResetPasswordContent() {
   if (done) {
     return (
       <div className="space-y-4">
-        <p className="text-sm text-[#141413] dark:text-[#F2F1ED]">
-          Your password has been reset.
-        </p>
+        <div className="flex items-start gap-3">
+          <motion.div
+            initial={{ scale: 0.8, opacity: 0 }}
+            animate={{ scale: 1, opacity: 1 }}
+            transition={{ duration: DURATION.base, ease: EASE_OUT }}
+            className="shrink-0 mt-0.5 text-[#141413] dark:text-[#F2F1ED]"
+          >
+            <CheckCircle2 className="w-5 h-5" />
+          </motion.div>
+          <motion.p
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
+            transition={{ duration: DURATION.base, delay: 0.08, ease: EASE_OUT }}
+            className="text-sm text-[#141413] dark:text-[#F2F1ED]"
+          >
+            Your password has been reset.
+          </motion.p>
+        </div>
         <Link href="/auth" className={primaryButton}>
           Sign in
         </Link>
@@ -93,21 +110,30 @@ function ResetPasswordContent() {
 
   return (
     <form onSubmit={handleSubmit} className="space-y-4">
-      {error && (
-        <div className="space-y-2">
-          <p role="alert" className="text-xs text-[#9A3412] dark:text-[#F87171]">
-            {error}
-          </p>
-          {isInvalidOrExpiredError && (
-            <Link
-              href="/auth?mode=forgot"
-              className="inline-block text-xs font-medium text-[#141413] dark:text-[#F2F1ED] underline underline-offset-4"
-            >
-              Request a new link
-            </Link>
-          )}
-        </div>
-      )}
+      <AnimatePresence>
+        {error && (
+          <motion.div
+            key="reset-error"
+            initial={{ opacity: 0, y: -4 }}
+            animate={{ opacity: 1, y: 0 }}
+            exit={{ opacity: 0, y: -4 }}
+            transition={{ duration: DURATION.fast, ease: EASE_OUT }}
+            className="space-y-2"
+          >
+            <p role="alert" className="text-xs text-[#9A3412] dark:text-[#F87171]">
+              {error}
+            </p>
+            {isInvalidOrExpiredError && (
+              <Link
+                href="/auth?mode=forgot"
+                className="inline-block text-xs font-medium text-[#141413] dark:text-[#F2F1ED] underline underline-offset-4"
+              >
+                Request a new link
+              </Link>
+            )}
+          </motion.div>
+        )}
+      </AnimatePresence>
 
       <div className="space-y-1.5">
         <label
@@ -167,10 +193,15 @@ function ResetPasswordContent() {
         </div>
       </div>
 
-      <button type="submit" disabled={busy} className={primaryButton}>
+      <motion.button
+        type="submit"
+        disabled={busy}
+        whileTap={{ scale: 0.98 }}
+        className={primaryButton}
+      >
         {busy && <Loader2 className="w-4 h-4 animate-spin" />}
         Reset password
-      </button>
+      </motion.button>
     </form>
   );
 }
@@ -178,7 +209,12 @@ function ResetPasswordContent() {
 export default function ResetPasswordPage() {
   return (
     <AppShell>
-      <div className="px-4 sm:px-8 py-8 space-y-6 max-w-lg w-full">
+      <motion.div
+        initial={{ opacity: 0, y: 8 }}
+        animate={{ opacity: 1, y: 0 }}
+        transition={{ duration: DURATION.base, ease: EASE_OUT }}
+        className="px-4 sm:px-8 py-8 space-y-6 max-w-lg w-full"
+      >
         <div className="space-y-2 border-b border-[#E6E3DC] dark:border-[#24262B] pb-6">
           <h1 className="font-display text-2xl sm:text-3xl font-semibold tracking-tight text-[#141413] dark:text-[#F2F1ED]">
             Choose a new password
@@ -198,7 +234,7 @@ export default function ResetPasswordPage() {
         >
           <ResetPasswordContent />
         </Suspense>
-      </div>
+      </motion.div>
     </AppShell>
   );
 }

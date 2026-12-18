@@ -1,8 +1,10 @@
 'use client';
 
-import React, { useRef, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
 import { ImagePlus, Loader2, Save, Send, X } from 'lucide-react';
+import { AnimatePresence, motion, useReducedMotion } from 'motion/react';
+import { DURATION, EASE_OUT } from '../lib/motion-tokens';
 import type { HydratedPost } from '../services/post.service';
 import { apiFetch } from '../lib/client-api';
 import { MAX_POST_LENGTH } from '../lib/domain/policy';
@@ -38,6 +40,24 @@ export function PostComposer({
   const [error, setError] = useState<string | null>(null);
   const [statusMessage, setStatusMessage] = useState<string | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const rootRef = useRef<HTMLElement | null>(null);
+  const textareaRef = useRef<HTMLTextAreaElement | null>(null);
+  const prefersReducedMotion = useReducedMotion();
+
+  useEffect(() => {
+    const handleHash = () => {
+      if (window.location.hash === '#compose') {
+        rootRef.current?.scrollIntoView({
+          behavior: prefersReducedMotion ? 'auto' : 'smooth',
+          block: 'start',
+        });
+        textareaRef.current?.focus({ preventScroll: true });
+      }
+    };
+    handleHash();
+    window.addEventListener('hashchange', handleHash);
+    return () => window.removeEventListener('hashchange', handleHash);
+  }, [prefersReducedMotion]);
 
   if (!user) {
     return (
@@ -146,6 +166,7 @@ export function PostComposer({
 
   return (
     <section
+      ref={rootRef}
       id="compose"
       aria-label={replyToPostId ? 'Reply composer' : 'Create post'}
       className="px-4 sm:px-6 py-4 border-b border-[#E6E3DC] dark:border-[#24262B] bg-white/80 dark:bg-[#131519]/80"
@@ -172,13 +193,16 @@ export function PostComposer({
             {replyToPostId ? 'Write a reply' : 'Write a new post'}
           </label>
           <textarea
+            ref={textareaRef}
             id={replyToPostId ? `reply-${replyToPostId}` : 'post-composer-input'}
             value={content}
             onChange={(e) => setContent(e.target.value)}
             rows={replyToPostId ? 2 : 3}
             maxLength={MAX_POST_LENGTH}
             placeholder={placeholder}
-            className="w-full resize-none bg-transparent text-[15px] leading-relaxed text-[#141413] dark:text-[#F2F1ED] placeholder:text-[#8A8983] focus:outline-none"
+            className={`w-full resize-none bg-transparent text-[15px] leading-relaxed text-[#141413] dark:text-[#F2F1ED] placeholder:text-[#8A8983] focus:outline-none ${
+              replyToPostId ? '' : 'sm:min-h-[6.5rem]'
+            }`}
           />
 
           {quotedPost && (
@@ -204,11 +228,16 @@ export function PostComposer({
 
           {media.length > 0 && (
             <div className="grid grid-cols-2 gap-2">
-              {media.map((item) => (
-                <div
-                  key={item.id}
-                  className="relative rounded-lg overflow-hidden border border-[#E6E3DC] dark:border-[#262930]"
-                >
+              <AnimatePresence>
+                {media.map((item) => (
+                  <motion.div
+                    key={item.id}
+                    initial={{ opacity: 0, scale: 0.96 }}
+                    animate={{ opacity: 1, scale: 1 }}
+                    exit={{ opacity: 0, scale: 0.96 }}
+                    transition={{ duration: DURATION.fast, ease: EASE_OUT }}
+                    className="relative rounded-lg overflow-hidden border border-[#E6E3DC] dark:border-[#262930]"
+                  >
                   {item.mediaType === 'VIDEO' ? (
                     <video src={item.url} className="w-full h-32 object-cover" />
                   ) : (
@@ -230,8 +259,9 @@ export function PostComposer({
                   >
                     <X className="w-3.5 h-3.5" />
                   </button>
-                </div>
+                </motion.div>
               ))}
+              </AnimatePresence>
             </div>
           )}
 
@@ -270,15 +300,19 @@ export function PostComposer({
                 )}
                 <span>{uploading ? 'Validating...' : 'Media'}</span>
               </button>
-              <span
-                className={`text-xs font-mono tabular-nums ${
-                  remaining < 100
+              <motion.span
+                key={remaining <= 40 ? remaining : 'normal'}
+                initial={remaining <= 40 ? { scale: 1.08 } : false}
+                animate={{ scale: 1 }}
+                transition={{ duration: DURATION.fast, ease: EASE_OUT }}
+                className={`text-xs font-mono tabular-nums inline-block ${
+                  remaining <= 40
                     ? 'text-[#9A3412] dark:text-[#F87171] font-semibold'
                     : 'text-[#8A8983]'
                 }`}
               >
                 {remaining}
-              </span>
+              </motion.span>
             </div>
 
             <div className="flex items-center gap-2">
@@ -293,8 +327,9 @@ export function PostComposer({
                   <span>Save Draft</span>
                 </button>
               )}
-              <button
+              <motion.button
                 type="button"
+                whileTap={{ scale: 0.97 }}
                 onClick={() => handleSubmit(false)}
                 disabled={submitting || uploading}
                 className="min-h-[40px] px-4 inline-flex items-center gap-1.5 rounded-lg bg-[#141413] hover:bg-[#292926] text-white dark:bg-[#F2F1ED] dark:text-[#0D0E10] dark:hover:bg-[#DEDCD6] text-xs font-semibold transition-colors whitespace-nowrap disabled:opacity-50"
@@ -307,7 +342,7 @@ export function PostComposer({
                       ? 'Reply'
                       : 'Publish'}
                 </span>
-              </button>
+              </motion.button>
             </div>
           </div>
         </div>

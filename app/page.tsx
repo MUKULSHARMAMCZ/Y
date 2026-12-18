@@ -3,6 +3,8 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
 import { Loader2, RefreshCw, X } from 'lucide-react';
+import { AnimatePresence, motion } from 'motion/react';
+import { DURATION, EASE_OUT, SPRING_SNAPPY } from '../src/lib/motion-tokens';
 import { AppShell, type TrendingTag } from '../src/components/AppShell';
 import { useApp } from '../src/components/AppProvider';
 import { PostCard } from '../src/components/PostCard';
@@ -44,6 +46,8 @@ export default function HomePage() {
   const [quotedPost, setQuotedPost] = useState<HydratedPost | null>(null);
   const [reportingPost, setReportingPost] = useState<HydratedPost | null>(null);
   const abortRef = useRef<AbortController | null>(null);
+  const [animatedTabs, setAnimatedTabs] = useState<Set<FeedTab>>(new Set());
+  const [newPostIds, setNewPostIds] = useState<Set<string>>(new Set());
 
   const loadFeed = useCallback(
     async (opts?: { cursor?: string | null; append?: boolean; silent?: boolean }) => {
@@ -140,6 +144,17 @@ export default function HomePage() {
     };
   }, [loadFeed]);
 
+  useEffect(() => {
+    if (!loading && posts.length > 0 && !animatedTabs.has(tab)) {
+      void Promise.resolve().then(() => {
+        setAnimatedTabs((prev) => {
+          if (prev.has(tab)) return prev;
+          return new Set(prev).add(tab);
+        });
+      });
+    }
+  }, [loading, posts.length, tab, animatedTabs]);
+
   const handlePublishDraft = async (draft: HydratedPost) => {
     const res = await apiFetch<{ ok: boolean }>(`/api/posts/${draft.id}`, {
       method: 'PATCH',
@@ -177,7 +192,17 @@ export default function HomePage() {
             aria-label="Refresh feed"
             className="min-h-[40px] min-w-[40px] inline-flex items-center justify-center rounded-lg text-[#575652] dark:text-[#A1A19D] hover:bg-[#EFECE6] dark:hover:bg-[#1C1E22] transition-colors shrink-0"
           >
-            <RefreshCw className={`w-4 h-4 ${refreshing ? 'animate-spin' : ''}`} />
+            <motion.span
+              animate={refreshing ? { rotate: 360 } : { rotate: 0 }}
+              transition={
+                refreshing
+                  ? { duration: 0.6, ease: 'linear', repeat: Infinity }
+                  : { duration: 0 }
+              }
+              className="inline-flex"
+            >
+              <RefreshCw className="w-4 h-4" />
+            </motion.span>
           </button>
         </div>
 
@@ -208,13 +233,20 @@ export default function HomePage() {
                     setActiveHashtag(null);
                     setTab(t.id);
                   }}
-                  className={`py-3 text-sm whitespace-nowrap shrink-0 border-b-2 transition-colors ${
+                  className={`relative py-3 text-sm whitespace-nowrap shrink-0 transition-colors ${
                     active
-                      ? 'border-[#141413] dark:border-[#F2F1ED] font-semibold text-[#141413] dark:text-white'
-                      : 'border-transparent text-[#6B6A65] dark:text-[#969691] hover:text-[#141413] dark:hover:text-white'
+                      ? 'font-semibold text-[#141413] dark:text-white'
+                      : 'text-[#6B6A65] dark:text-[#969691] hover:text-[#141413] dark:hover:text-white'
                   }`}
                 >
                   {t.label}
+                  {active && (
+                    <motion.span
+                      layoutId="feed-tab-underline"
+                      transition={SPRING_SNAPPY}
+                      className="absolute bottom-0 inset-x-0 h-[2px] bg-[#141413] dark:bg-[#F2F1ED]"
+                    />
+                  )}
                 </button>
               );
             })}
@@ -244,6 +276,7 @@ export default function HomePage() {
           onClearQuote={() => setQuotedPost(null)}
           onPublished={(newPost) => {
             invalidateCache('feed:');
+            setNewPostIds((prev) => new Set(prev).add(newPost.id));
             setPosts((prev) => [newPost, ...prev]);
           }}
         />
@@ -308,10 +341,35 @@ export default function HomePage() {
           )}
         </div>
       ) : (
-        <div>
-          {posts.map((post) => (
-            <div key={post.id}>
-              {tab === 'drafts' && (
+        <motion.div
+          key={tab}
+          initial={{ opacity: 0 }}
+          animate={{ opacity: 1 }}
+          transition={{ duration: DURATION.fast, ease: EASE_OUT }}
+        >
+          <AnimatePresence initial={false}>
+            {posts.map((post, index) => {
+              const isNewPost = newPostIds.has(post.id);
+              const shouldStagger = !animatedTabs.has(tab);
+              return (
+                <motion.div
+                  key={post.id}
+                  layout
+                  initial={
+                    isNewPost
+                      ? { opacity: 0, y: -8 }
+                      : shouldStagger
+                        ? { opacity: 0, y: 8 }
+                        : false
+                  }
+                  animate={{ opacity: 1, y: 0 }}
+                  transition={{
+                    duration: DURATION.base,
+                    ease: EASE_OUT,
+                    delay: !isNewPost && shouldStagger && index < 8 ? index * 0.035 : 0,
+                  }}
+                >
+                  {tab === 'drafts' && (
                 <div className="px-4 sm:px-6 pt-3 flex items-center justify-between text-xs text-[#6B6A65] dark:text-[#969691]">
                   <span>Saved Draft</span>
                   <button
@@ -345,8 +403,10 @@ export default function HomePage() {
                   setPosts((prev) => prev.filter((item) => item.id !== deletedId));
                 }}
               />
-            </div>
-          ))}
+                </motion.div>
+              );
+            })}
+          </AnimatePresence>
 
           {nextCursor && (
             <div className="py-6 flex justify-center">
@@ -371,7 +431,7 @@ export default function HomePage() {
               .
             </div>
           )}
-        </div>
+        </motion.div>
       )}
 
       {reportingPost && (
