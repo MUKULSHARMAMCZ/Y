@@ -35,6 +35,7 @@ const UpdateSettingsSchema = z.object({
 
 const DeleteAccountSchema = z.object({
   confirmUsername: z.string().min(3).max(30),
+  password: z.string().min(1).max(128),
 });
 
 export async function GET(req: NextRequest) {
@@ -97,10 +98,13 @@ export async function DELETE(req: NextRequest) {
   const { ipAddress, userAgent } = extractRequestMeta(req);
   const res = await deleteAccountPermanently(
     authRes.auth.userId,
+    parsed.data.password,
     ipAddress,
     userAgent
   );
-  if (!res.ok) return jsonError(res.error || 'Failed to delete account.', 400);
+  if (!res.ok) {
+    return jsonError(res.error || 'Failed to delete account.', res.status ?? 400);
+  }
 
   await clearSessionCookies();
   return NextResponse.json({ ok: true, deleted: true });

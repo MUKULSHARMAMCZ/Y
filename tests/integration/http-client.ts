@@ -102,6 +102,11 @@ export function randomSuffix(): string {
   return crypto.randomBytes(4).toString('hex');
 }
 
+export function randomTestIp(): string {
+  const octet = () => 1 + Math.floor(Math.random() * 254);
+  return `10.${octet()}.${octet()}.${octet()}`;
+}
+
 export function newTestEmail(): string {
   return `user_${randomSuffix()}@example.test`;
 }

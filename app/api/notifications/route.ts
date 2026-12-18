@@ -1,5 +1,6 @@
 import { and, desc, eq, isNull, sql } from 'drizzle-orm';
 import { NextRequest, NextResponse } from 'next/server';
+import { z } from 'zod';
 import { db } from '../../../src/db/index.ts';
 import { notifications, profiles } from '../../../src/db/schema.ts';
 import {
@@ -76,12 +77,17 @@ export async function PATCH(req: NextRequest) {
   }
 
   if (bodyRes.data?.id) {
+    const parsedId = z.string().uuid().safeParse(bodyRes.data.id);
+    if (!parsedId.success) {
+      return jsonError('Invalid notification id.', 400);
+    }
+
     await db
       .update(notifications)
       .set({ readAt: now })
       .where(
         and(
-          eq(notifications.id, bodyRes.data.id),
+          eq(notifications.id, parsedId.data),
           eq(notifications.userId, authRes.auth.userId)
         )
       );

@@ -1,4 +1,4 @@
-import { and, desc, eq, isNull, lte, ne, sql } from 'drizzle-orm';
+import { and, desc, eq, inArray, isNull, lte, ne, sql } from 'drizzle-orm';
 import { db } from '../db/index.ts';
 import {
   appeals,
@@ -62,7 +62,7 @@ export async function submitReport(params: {
   let targetUserId: string | null = null;
   let evidenceSnapshot: Record<string, unknown> = {
     capturedAt: new Date().toISOString(),
-    redactionPolicy: 'PRIVATE_PHONE_AND_DEVICE_METADATA_REDACTED',
+    redactionPolicy: 'PRIVATE_ACCOUNT_AND_DEVICE_METADATA_REDACTED',
   };
 
   if (params.targetType === 'POST') {
@@ -225,7 +225,7 @@ export async function getModerationDashboardData() {
       .limit(50),
   ]);
 
-  // Attach target account summary WITHOUT private phone data
+  // Attach target account summary WITHOUT private account data
   const targetIds = Array.from(
     new Set(
       queueRows
@@ -246,6 +246,7 @@ export async function getModerationDashboardData() {
           })
           .from(users)
           .innerJoin(profiles, eq(users.id, profiles.userId))
+          .where(inArray(users.id, targetIds))
       : [];
 
   const targetMap = new Map(targetProfiles.map((t) => [t.userId, t]));
@@ -296,6 +297,17 @@ export async function executeModerationAction(params: {
     .limit(1);
 
   if (!targetUser) return { ok: false, error: 'Target account not found.' };
+
+  if (params.targetPostId) {
+    const [targetPost] = await db
+      .select({ authorId: posts.authorId })
+      .from(posts)
+      .where(eq(posts.id, params.targetPostId))
+      .limit(1);
+    if (!targetPost || targetPost.authorId !== params.targetUserId) {
+      return { ok: false, error: 'Post does not belong to the target account.' };
+    }
+  }
 
   if (params.reportId && (await hasPendingSafetyCaseForReport(params.reportId))) {
     return {
@@ -535,15 +547,25 @@ export async function submitAppeal(params: {
     return { ok: false, error: 'An appeal has already been submitted for this decision.' };
   }
 
-  const [created] = await db
-    .insert(appeals)
-    .values({
-      moderationActionId: action.id,
-      userId: params.userId,
-      statement,
-      status: 'PENDING',
-    })
-    .returning();
+  let created: typeof appeals.$inferSelect;
+  try {
+    const [inserted] = await db
+      .insert(appeals)
+      .values({
+        moderationActionId: action.id,
+        userId: params.userId,
+        statement,
+        status: 'PENDING',
+      })
+      .returning();
+    created = inserted;
+  } catch (error) {
+    const pgErr = error as { code?: string; cause?: { code?: string } };
+    if (pgErr.code === '23505' || pgErr.cause?.code === '23505') {
+      return { ok: false, error: 'An appeal has already been submitted for this decision.' };
+    }
+    throw error;
+  }
 
   await recordAuditLog({
     actorUserId: params.userId,
@@ -590,8 +612,9 @@ export async function decideAppeal(params: {
   }
 
   const now = new Date();
+  let alreadyDecided = false;
   await db.transaction(async (tx) => {
-    await tx
+    const updated = await tx
       .update(appeals)
       .set({
         status: params.decision,
@@ -599,7 +622,13 @@ export async function decideAppeal(params: {
         decisionExplanation: explanation,
         reviewedAt: now,
       })
-      .where(eq(appeals.id, appealRow.appeal.id));
+      .where(and(eq(appeals.id, appealRow.appeal.id), eq(appeals.status, 'PENDING')))
+      .returning({ id: appeals.id });
+
+    if (updated.length === 0) {
+      alreadyDecided = true;
+      return;
+    }
 
     if (params.decision === 'APPROVED_OVERTURNED') {
       await revertNudityCaseForOverturnedAction(tx, appealRow.action.id);
@@ -625,6 +654,10 @@ export async function decideAppeal(params: {
       }
     }
   });
+
+  if (alreadyDecided) {
+    return { ok: false, error: 'This appeal was already decided.' };
+  }
 
   await recordAuditLog({
     actorUserId: params.reviewerId,

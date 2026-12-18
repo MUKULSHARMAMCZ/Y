@@ -100,6 +100,170 @@ async function getExcludedAuthorIds(viewerUserId?: string | null): Promise<strin
   );
 }
 
+async function getBlockedAndMutedAuthorIds(viewerUserId?: string | null): Promise<string[]> {
+  if (!viewerUserId) return [];
+  const [myBlocks, blockedMe, myMutes] = await Promise.all([
+    db
+      .select({ id: blocks.blockedId })
+      .from(blocks)
+      .where(eq(blocks.blockerId, viewerUserId)),
+    db
+      .select({ id: blocks.blockerId })
+      .from(blocks)
+      .where(eq(blocks.blockedId, viewerUserId)),
+    db
+      .select({ id: mutes.mutedId })
+      .from(mutes)
+      .where(eq(mutes.muterId, viewerUserId)),
+  ]);
+  return Array.from(
+    new Set([
+      ...myBlocks.map((r) => r.id),
+      ...blockedMe.map((r) => r.id),
+      ...myMutes.map((r) => r.id),
+    ])
+  );
+}
+
+async function areUsersBlockingEachOther(userId1: string, userId2: string): Promise<boolean> {
+  const block = await db
+    .select({ id: blocks.id })
+    .from(blocks)
+    .where(
+      or(
+        and(eq(blocks.blockerId, userId1), eq(blocks.blockedId, userId2)),
+        and(eq(blocks.blockerId, userId2), eq(blocks.blockedId, userId1))
+      )
+    )
+    .limit(1);
+  return block.length > 0;
+}
+
+async function doesUserFollow(followerId: string, followingId: string): Promise<boolean> {
+  const follow = await db
+    .select({ id: follows.id })
+    .from(follows)
+    .where(and(eq(follows.followerId, followerId), eq(follows.followingId, followingId)))
+    .limit(1);
+  return follow.length > 0;
+}
+
+async function applyPublishCounters(
+  tx: typeof db,
+  postId: string,
+  authorId: string,
+  content: string,
+  parentPostId: string | null
+): Promise<void> {
+  // Increment author's postsCount
+  await tx
+    .update(profiles)
+    .set({ postsCount: sql`${profiles.postsCount} + 1` })
+    .where(eq(profiles.userId, authorId));
+
+  // Handle reply: increment parent repliesCount
+  if (parentPostId) {
+    await tx
+      .update(posts)
+      .set({ repliesCount: sql`${posts.repliesCount} + 1` })
+      .where(eq(posts.id, parentPostId));
+  }
+
+  // Handle hashtags
+  const tags = extractHashtags(content);
+  for (const tag of tags) {
+    const [tagRow] = await tx
+      .insert(hashtags)
+      .values({ tag, usageCount: 1, lastUsedAt: new Date() })
+      .onConflictDoUpdate({
+        target: hashtags.tag,
+        set: {
+          usageCount: sql`${hashtags.usageCount} + 1`,
+          lastUsedAt: new Date(),
+        },
+      })
+      .returning();
+
+    await tx
+      .insert(postHashtags)
+      .values({ postId, hashtagId: tagRow.id })
+      .onConflictDoNothing();
+  }
+}
+
+async function sendPublishNotifications({
+  postId,
+  authorId,
+  content,
+  parentAuthorId,
+}: {
+  postId: string;
+  authorId: string;
+  content: string;
+  parentAuthorId: string | null;
+}): Promise<void> {
+  // Get author profile for notifications
+  const [authorProfile] = await db
+    .select({ username: profiles.username, displayName: profiles.displayName })
+    .from(profiles)
+    .where(eq(profiles.userId, authorId))
+    .limit(1);
+
+  if (!authorProfile) return;
+
+  // Handle reply notification
+  if (parentAuthorId && parentAuthorId !== authorId) {
+    // Check if either user blocks the other
+    const isBlocked = await areUsersBlockingEachOther(authorId, parentAuthorId);
+    if (!isBlocked) {
+      await createNotification({
+        userId: parentAuthorId,
+        actorId: authorId,
+        type: 'REPLY',
+        postId,
+        title: `${authorProfile.displayName} replied to your post`,
+        body: content.slice(0, 140),
+      });
+    }
+  }
+
+  // Handle mentions
+  const mentions = extractMentions(content);
+  if (mentions.length > 0) {
+    const mentionedProfiles = await db
+      .select({
+        userId: profiles.userId,
+        allowMentions: profiles.allowMentions,
+      })
+      .from(profiles)
+      .where(inArray(profiles.username, mentions));
+
+    for (const mp of mentionedProfiles) {
+      if (mp.userId === authorId) continue; // Don't notify self
+      if (mp.allowMentions === 'NONE') continue;
+
+      // Check if either user blocks the other
+      const isBlocked = await areUsersBlockingEachOther(authorId, mp.userId);
+      if (isBlocked) continue;
+
+      // If allowMentions is 'FOLLOWING', only notify if mentioned user follows the author
+      if (mp.allowMentions === 'FOLLOWING') {
+        const followsAuthor = await doesUserFollow(mp.userId, authorId);
+        if (!followsAuthor) continue;
+      }
+
+      await createNotification({
+        userId: mp.userId,
+        actorId: authorId,
+        type: 'MENTION',
+        postId,
+        title: `${authorProfile.displayName} mentioned you`,
+        body: content.slice(0, 140),
+      });
+    }
+  }
+}
+
 async function hydratePosts(
   rawPosts: Array<{
     post: typeof posts.$inferSelect;
@@ -265,13 +429,8 @@ export async function getFeedPosts(params: {
     baseConditions.push(eq(posts.isDraft, false));
   }
 
-  if (params.cursor) {
-    const cursorDate = new Date(params.cursor);
-    if (!Number.isNaN(cursorDate.getTime())) {
-      baseConditions.push(lt(posts.createdAt, cursorDate));
-    }
-  }
-
+  // Handle profile feed (authorUsername)
+  let authorUserId: string | null = null;
   if (params.authorUsername) {
     const [targetProfile] = await db
       .select({ userId: profiles.userId })
@@ -279,19 +438,26 @@ export async function getFeedPosts(params: {
       .where(eq(profiles.username, params.authorUsername.toLowerCase()))
       .limit(1);
     if (!targetProfile) return { items: [], nextCursor: null };
+    authorUserId = targetProfile.userId;
+
+    // Check mutual block between viewer and author
+    if (params.viewerUserId && authorUserId) {
+      const mutualBlock = await areUsersBlockingEachOther(params.viewerUserId, authorUserId);
+      if (mutualBlock) return { items: [], nextCursor: null };
+    }
 
     const pTab = params.profileTab ?? 'posts';
     if (pTab === 'posts') {
-      baseConditions.push(eq(posts.authorId, targetProfile.userId));
+      baseConditions.push(eq(posts.authorId, authorUserId));
       baseConditions.push(isNull(posts.replyToPostId));
     } else if (pTab === 'replies') {
-      baseConditions.push(eq(posts.authorId, targetProfile.userId));
+      baseConditions.push(eq(posts.authorId, authorUserId));
       baseConditions.push(sql`${posts.replyToPostId} IS NOT NULL`);
     } else if (pTab === 'likes') {
       const likedIds = await db
         .select({ postId: likes.postId })
         .from(likes)
-        .where(eq(likes.userId, targetProfile.userId))
+        .where(eq(likes.userId, authorUserId))
         .orderBy(desc(likes.createdAt))
         .limit(100);
       if (likedIds.length === 0) return { items: [], nextCursor: null };
@@ -305,7 +471,7 @@ export async function getFeedPosts(params: {
       const repostIds = await db
         .select({ postId: reposts.postId })
         .from(reposts)
-        .where(eq(reposts.userId, targetProfile.userId))
+        .where(eq(reposts.userId, authorUserId))
         .orderBy(desc(reposts.createdAt))
         .limit(100);
       if (repostIds.length === 0) return { items: [], nextCursor: null };
@@ -386,28 +552,69 @@ export async function getFeedPosts(params: {
         ]
       : [desc(posts.createdAt)];
 
-  const rows = await db
-    .select({
-      post: posts,
-      authorUser: users,
-      authorProfile: profiles,
-    })
-    .from(posts)
-    .innerJoin(users, eq(posts.authorId, users.id))
-    .innerJoin(profiles, eq(users.id, profiles.userId))
-    .where(and(...baseConditions))
-    .orderBy(...orderByClause)
-    .limit(limit + 1);
+  let rows: Array<{
+    post: typeof posts.$inferSelect;
+    authorUser: typeof users.$inferSelect;
+    authorProfile: typeof profiles.$inferSelect;
+  }>;
+  let nextCursor: string | null = null;
 
-  const hasMore = rows.length > limit;
-  const pageRows = hasMore ? rows.slice(0, limit) : rows;
-  const hydrated = await hydratePosts(pageRows, params.viewerUserId);
-  const nextCursor =
-    hasMore && pageRows.length > 0
-      ? pageRows[pageRows.length - 1].post.createdAt.toISOString()
-      : null;
+  if (params.tab === 'trending') {
+    // Trending uses OFFSET-based pagination
+    const offset = params.cursor ? parseInt(params.cursor, 10) : 0;
+    const safeOffset = Number.isNaN(offset) || offset < 0 ? 0 : Math.min(offset, 10000);
 
-  return { items: hydrated, nextCursor };
+    rows = await db
+      .select({
+        post: posts,
+        authorUser: users,
+        authorProfile: profiles,
+      })
+      .from(posts)
+      .innerJoin(users, eq(posts.authorId, users.id))
+      .innerJoin(profiles, eq(users.id, profiles.userId))
+      .where(and(...baseConditions))
+      .orderBy(...orderByClause)
+      .limit(limit + 1)
+      .offset(safeOffset);
+
+    const hasMore = rows.length > limit;
+    const pageRows = hasMore ? rows.slice(0, limit) : rows;
+    const hydrated = await hydratePosts(pageRows, params.viewerUserId);
+    nextCursor = hasMore && pageRows.length > 0 ? String(safeOffset + pageRows.length) : null;
+    return { items: hydrated, nextCursor };
+  } else {
+    // Other tabs use cursor-based pagination (createdAt)
+    if (params.cursor) {
+      const cursorDate = new Date(params.cursor);
+      if (!Number.isNaN(cursorDate.getTime())) {
+        baseConditions.push(lt(posts.createdAt, cursorDate));
+      }
+    }
+
+    rows = await db
+      .select({
+        post: posts,
+        authorUser: users,
+        authorProfile: profiles,
+      })
+      .from(posts)
+      .innerJoin(users, eq(posts.authorId, users.id))
+      .innerJoin(profiles, eq(users.id, profiles.userId))
+      .where(and(...baseConditions))
+      .orderBy(...orderByClause)
+      .limit(limit + 1);
+
+    const hasMore = rows.length > limit;
+    const pageRows = hasMore ? rows.slice(0, limit) : rows;
+    const hydrated = await hydratePosts(pageRows, params.viewerUserId);
+    nextCursor =
+      hasMore && pageRows.length > 0
+        ? pageRows[pageRows.length - 1].post.createdAt.toISOString()
+        : null;
+
+    return { items: hydrated, nextCursor };
+  }
 }
 
 export async function getPostThread(postId: string, viewerUserId?: string | null) {
@@ -432,7 +639,33 @@ export async function getPostThread(postId: string, viewerUserId?: string | null
 
   if (rows.length === 0) return null;
 
+  const rootPost = rows[0];
+  // If root post is a draft and viewer is not the author, treat as not found
+  if (rootPost.post.isDraft && rootPost.authorUser.id !== viewerUserId) {
+    return null;
+  }
+
   const [mainPost] = await hydratePosts(rows, viewerUserId);
+
+  // Get blocked/muted author IDs for filtering replies
+  const excludedReplyAuthors = await getBlockedAndMutedAuthorIds(viewerUserId);
+
+  const replyConditions = [
+    eq(posts.replyToPostId, postId),
+    eq(posts.isDraft, false),
+    isNull(posts.deletedAt),
+    isNull(users.deletedAt),
+    ne(posts.moderationStatus, 'REMOVED'),
+  ];
+
+  if (excludedReplyAuthors.length > 0) {
+    replyConditions.push(
+      sql`${posts.authorId} NOT IN (${sql.join(
+        excludedReplyAuthors.map((id) => sql`${id}`),
+        sql`, `
+      )})`
+    );
+  }
 
   const replyRows = await db
     .select({
@@ -443,15 +676,7 @@ export async function getPostThread(postId: string, viewerUserId?: string | null
     .from(posts)
     .innerJoin(users, eq(posts.authorId, users.id))
     .innerJoin(profiles, eq(users.id, profiles.userId))
-    .where(
-      and(
-        eq(posts.replyToPostId, postId),
-        eq(posts.isDraft, false),
-        isNull(posts.deletedAt),
-        isNull(users.deletedAt),
-        ne(posts.moderationStatus, 'REMOVED')
-      )
-    )
+    .where(and(...replyConditions))
     .orderBy(posts.createdAt)
     .limit(100);
 
@@ -497,6 +722,9 @@ export async function createPost(params: {
     if (!found) {
       return { ok: false, error: 'Cannot reply to a deleted or nonexistent post.' };
     }
+    if (found.isDraft) {
+      return { ok: false, error: 'You cannot reply to or quote this post.' };
+    }
 
     // Check block between replier and parent post author
     const blocked = await db
@@ -518,7 +746,7 @@ export async function createPost(params: {
 
   if (params.quotePostId) {
     const [quoted] = await db
-      .select({ id: posts.id })
+      .select({ id: posts.id, isDraft: posts.isDraft })
       .from(posts)
       .where(
         and(
@@ -530,6 +758,9 @@ export async function createPost(params: {
       .limit(1);
     if (!quoted) {
       return { ok: false, error: 'Quoted post not found or was deleted.' };
+    }
+    if (quoted.isDraft) {
+      return { ok: false, error: 'You cannot reply to or quote this post.' };
     }
   }
 
@@ -566,9 +797,10 @@ export async function createPost(params: {
       })
       .returning();
 
+    let mediaAttachedCount = 0;
     if (mediaIds.length > 0) {
       // Only attach media uploaded by this exact user (prevents IDOR media hijacking!)
-      await tx
+      const result = await tx
         .update(postMedia)
         .set({ postId: inserted.id })
         .where(
@@ -578,88 +810,44 @@ export async function createPost(params: {
             isNull(postMedia.postId),
             eq(postMedia.scanStatus, 'CLEARED')
           )
-        );
+        )
+        .returning({ id: postMedia.id });
+      mediaAttachedCount = result.length;
+    }
+
+    // If no text content and no media attached, reject
+    if (!validation.sanitized.trim() && mediaAttachedCount === 0) {
+      return { ok: false as const, error: 'Attached media is not available.', inserted: null as typeof inserted | null };
     }
 
     if (!isDraft) {
-      await tx
-        .update(profiles)
-        .set({ postsCount: sql`${profiles.postsCount} + 1` })
-        .where(eq(profiles.userId, params.authorId));
-
-      if (parentPost) {
-        await tx
-          .update(posts)
-          .set({ repliesCount: sql`${posts.repliesCount} + 1` })
-          .where(eq(posts.id, parentPost.id));
-      }
-
-      for (const tag of tags) {
-        const [tagRow] = await tx
-          .insert(hashtags)
-          .values({ tag, usageCount: 1, lastUsedAt: new Date() })
-          .onConflictDoUpdate({
-            target: hashtags.tag,
-            set: {
-              usageCount: sql`${hashtags.usageCount} + 1`,
-              lastUsedAt: new Date(),
-            },
-          })
-          .returning();
-
-        await tx
-          .insert(postHashtags)
-          .values({ postId: inserted.id, hashtagId: tagRow.id })
-          .onConflictDoNothing();
-      }
+      await applyPublishCounters(
+        tx,
+        inserted.id,
+        params.authorId,
+        validation.sanitized,
+        parentPost?.id ?? null
+      );
     }
 
-    return inserted;
+    return { ok: true as const, inserted };
   });
 
-  if (!isDraft) {
-    const [authorProfile] = await db
-      .select({ username: profiles.username, displayName: profiles.displayName })
-      .from(profiles)
-      .where(eq(profiles.userId, params.authorId))
-      .limit(1);
-
-    if (parentPost && authorProfile) {
-      await createNotification({
-        userId: parentPost.authorId,
-        actorId: params.authorId,
-        type: 'REPLY',
-        postId: created.id,
-        title: `${authorProfile.displayName} replied to your post`,
-        body: validation.sanitized.slice(0, 140),
-      });
-    }
-
-    if (mentions.length > 0 && authorProfile) {
-      const mentionedProfiles = await db
-        .select({
-          userId: profiles.userId,
-          allowMentions: profiles.allowMentions,
-        })
-        .from(profiles)
-        .where(inArray(profiles.username, mentions));
-
-      for (const mp of mentionedProfiles) {
-        if (mp.allowMentions === 'NONE') continue;
-        await createNotification({
-          userId: mp.userId,
-          actorId: params.authorId,
-          type: 'MENTION',
-          postId: created.id,
-          title: `${authorProfile.displayName} mentioned you`,
-          body: validation.sanitized.slice(0, 140),
-        });
-      }
-    }
+  if (!created.ok) {
+    return { ok: false, error: created.error };
   }
 
-  const hydrated = await getPostThread(created.id, params.authorId);
-  return { ok: true, post: hydrated?.post ?? null, rawId: created.id };
+  if (!isDraft) {
+    await sendPublishNotifications({
+      postId: created.inserted.id,
+      authorId: params.authorId,
+      content: validation.sanitized,
+      parentAuthorId: parentPost?.authorId ?? null,
+    });
+  }
+
+  const hydrated = await getPostThread(created.inserted.id, params.authorId);
+  return { ok: true, post: hydrated?.post ?? null, rawId: created.inserted.id };
 }
 
 export async function editPost(params: {
@@ -677,6 +865,27 @@ export async function editPost(params: {
   if (!existing) return { ok: false, error: 'Post not found.' };
   if (existing.authorId !== params.actorId) {
     return { ok: false, error: 'You do not have permission to edit this post.' };
+  }
+
+  // Refuse to edit or publish a post whose moderationStatus is 'REMOVED'
+  if (existing.moderationStatus === 'REMOVED') {
+    return { ok: false, error: 'This post was removed by moderators and cannot be edited.' };
+  }
+
+  // Load author's account status and check canUserCreateContent
+  const [author] = await db
+    .select({ accountStatus: users.accountStatus, suspendedUntil: users.suspendedUntil })
+    .from(users)
+    .where(eq(users.id, params.actorId))
+    .limit(1);
+
+  if (!author) {
+    return { ok: false, error: 'Author account not found.' };
+  }
+
+  const statusCheck = canUserCreateContent(author.accountStatus as AccountStatus, author.suspendedUntil);
+  if (!statusCheck.allowed) {
+    return { ok: false, error: statusCheck.reason };
   }
 
   const validation = validatePostContent(params.content, false);
@@ -697,12 +906,57 @@ export async function editPost(params: {
       .where(eq(posts.id, existing.id));
 
     if (becomingPublished) {
-      await tx
-        .update(profiles)
-        .set({ postsCount: sql`${profiles.postsCount} + 1` })
-        .where(eq(profiles.userId, params.actorId));
+      // Get parent post if this is a reply
+      let parentPostId: string | null = null;
+      if (existing.replyToPostId) {
+        const [found] = await tx
+          .select({ id: posts.id, authorId: posts.authorId })
+          .from(posts)
+          .where(
+            and(
+              eq(posts.id, existing.replyToPostId),
+              isNull(posts.deletedAt),
+              ne(posts.moderationStatus, 'REMOVED')
+            )
+          )
+          .limit(1);
+        if (found) parentPostId = found.id;
+      }
+
+      await applyPublishCounters(
+        tx,
+        existing.id,
+        params.actorId,
+        validation.sanitized,
+        parentPostId
+      );
     }
   });
+
+  if (becomingPublished) {
+    let parentAuthorId: string | null = null;
+    if (existing.replyToPostId) {
+      const [found] = await db
+        .select({ authorId: posts.authorId })
+        .from(posts)
+        .where(
+          and(
+            eq(posts.id, existing.replyToPostId),
+            isNull(posts.deletedAt),
+            ne(posts.moderationStatus, 'REMOVED')
+          )
+        )
+        .limit(1);
+      if (found) parentAuthorId = found.authorId;
+    }
+
+    await sendPublishNotifications({
+      postId: existing.id,
+      authorId: params.actorId,
+      content: validation.sanitized,
+      parentAuthorId,
+    });
+  }
 
   const hydrated = await getPostThread(existing.id, params.actorId);
   return { ok: true, post: hydrated?.post ?? null };

@@ -1,4 +1,4 @@
-import { and, desc, eq, isNull, ne, or, sql } from 'drizzle-orm';
+import { and, desc, eq, inArray, isNull, ne, or, sql } from 'drizzle-orm';
 import { db } from '../db/index.ts';
 import {
   appeals,
@@ -15,10 +15,12 @@ import {
   posts,
   profiles,
   reposts,
+  safetyCases,
   sessions,
   users,
 } from '../db/schema.ts';
 import { MAX_BIO_LENGTH } from '../lib/domain/policy.ts';
+import { verifyPassword } from '../lib/security/credentials.ts';
 import { createNotification, recordAuditLog } from './audit.service.ts';
 
 export async function getPublicProfileByUsername(
@@ -553,16 +555,50 @@ export async function exportAccountData(
 // Complete transactional account deletion: cascades records, decrements neighbor counts, revokes all sessions/devices
 export async function deleteAccountPermanently(
   userId: string,
+  password: string,
   ipAddress: string,
   userAgent: string
-): Promise<{ ok: boolean; error?: string }> {
+): Promise<{ ok: boolean; error?: string; status?: number }> {
   const [userRow] = await db
-    .select({ id: users.id, publicId: users.publicId })
+    .select({
+      id: users.id,
+      publicId: users.publicId,
+      passwordHash: users.passwordHash,
+      accountStatus: users.accountStatus,
+    })
     .from(users)
     .where(and(eq(users.id, userId), isNull(users.deletedAt)))
     .limit(1);
 
-  if (!userRow) return { ok: false, error: 'Account not found.' };
+  if (!userRow) return { ok: false, error: 'Account not found.', status: 404 };
+
+  const passwordValid = await verifyPassword(password, userRow.passwordHash);
+  if (!passwordValid) {
+    return { ok: false, error: 'Password is incorrect.', status: 403 };
+  }
+
+  const [openCase] = await db
+    .select({ id: safetyCases.id })
+    .from(safetyCases)
+    .where(
+      and(
+        eq(safetyCases.subjectUserId, userId),
+        eq(safetyCases.status, 'PENDING_REVIEW')
+      )
+    )
+    .limit(1);
+
+  if (
+    userRow.accountStatus === 'BANNED' ||
+    userRow.accountStatus === 'RESTRICTED' ||
+    openCase
+  ) {
+    return {
+      ok: false,
+      error: 'Your account cannot be deleted while a review is open. Contact support.',
+      status: 409,
+    };
+  }
 
   await recordAuditLog({
     actorUserId: null,
@@ -691,12 +727,14 @@ export async function getSecurityOverview(userId: string) {
           category: auditLogs.category,
           eventType: auditLogs.eventType,
           ipAddress: auditLogs.ipAddress,
-          metadataJson: auditLogs.metadataJson,
           createdAt: auditLogs.createdAt,
         })
         .from(auditLogs)
         .where(
-          or(eq(auditLogs.actorUserId, userId), eq(auditLogs.targetUserId, userId))
+          and(
+            eq(auditLogs.actorUserId, userId),
+            inArray(auditLogs.category, ['AUTH', 'DEVICE', 'ACCOUNT', 'PRIVACY'])
+          )
         )
         .orderBy(desc(auditLogs.createdAt))
         .limit(30),

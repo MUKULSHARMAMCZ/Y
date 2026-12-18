@@ -34,7 +34,10 @@ export async function POST(req: NextRequest) {
     userAgent,
   });
 
-  if (!res.ok) return jsonError(res.error || 'Failed to submit appeal.', 400);
+  if (!res.ok) {
+    const status = res.error?.includes('already been submitted') ? 409 : 400;
+    return jsonError(res.error || 'Failed to submit appeal.', status);
+  }
 
   return NextResponse.json({ ok: true, appealId: res.appealId }, { status: 201 });
 }

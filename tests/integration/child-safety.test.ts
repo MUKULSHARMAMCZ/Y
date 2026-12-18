@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { TestHttpClient, newTestEmail, randomSuffix, registerUser, signIn } from './http-client.ts';
+import { TestHttpClient, newTestEmail, randomSuffix, randomTestIp, registerUser, signIn } from './http-client.ts';
 import { safetyFixturePng } from './safety-fixtures.ts';
 
 // Requires the dev server started with the env printed by:
@@ -21,7 +21,7 @@ async function fetchMedia(client: TestHttpClient | null, url: string) {
 
 test('Child safety: screening, private serving, nudity hold, CSAM ban, email ban, report auto-hide', async (t) => {
   const sfx = randomSuffix();
-  const alice = new TestHttpClient('198.51.100.70', 'SafetyTest/Alice');
+  const alice = new TestHttpClient(randomTestIp(), 'SafetyTest/Alice');
   await registerUser(alice, `safe_a_${sfx}`, 'Safety Alice');
 
   const probe = await upload(alice, safetyFixturePng('nudity'), 'probe.png');
@@ -52,7 +52,7 @@ test('Child safety: screening, private serving, nudity hold, CSAM ban, email ban
   assert.equal(await fetchMedia(null, mediaUrl), 200);
 
   // 3. A CSAM report hides the post and its media immediately.
-  const bob = new TestHttpClient('198.51.100.71', 'SafetyTest/Bob');
+  const bob = new TestHttpClient(randomTestIp(), 'SafetyTest/Bob');
   await registerUser(bob, `safe_b_${sfx}`, 'Safety Bob');
   const report = await bob.request('/api/reports', {
     method: 'POST',
@@ -73,7 +73,7 @@ test('Child safety: screening, private serving, nudity hold, CSAM ban, email ban
   assert.equal((await bob.request('/api/moderation/safety')).status, 403);
 
   // 5. Suspected CSAM restricts the uploader pending admin review.
-  const dana = new TestHttpClient('198.51.100.72', 'SafetyTest/Dana');
+  const dana = new TestHttpClient(randomTestIp(), 'SafetyTest/Dana');
   await registerUser(dana, `safe_d_${sfx}`, 'Safety Dana');
   const suspect = await upload(dana, safetyFixturePng('csam-suspect'), 'suspect.png');
   assert.equal(suspect.status, 403);
@@ -83,19 +83,19 @@ test('Child safety: screening, private serving, nudity hold, CSAM ban, email ban
 
   // 6. A known CSAM hash match bans the account at once and the email can never sign in again.
   const carlEmail = newTestEmail();
-  const carl = new TestHttpClient('198.51.100.73', 'SafetyTest/Carl');
+  const carl = new TestHttpClient(randomTestIp(), 'SafetyTest/Carl');
   await registerUser(carl, `safe_c_${sfx}`, 'Safety Carl', carlEmail);
   const match = await upload(carl, safetyFixturePng('csam-match'), 'match.png');
   assert.equal(match.status, 403);
   assert.equal((await carl.request('/api/auth/me')).json.authenticated, false);
 
-  const retryClient = new TestHttpClient('198.51.100.74', 'SafetyTest/CarlAgain');
+  const retryClient = new TestHttpClient(randomTestIp(), 'SafetyTest/CarlAgain');
   const retry = await signIn(retryClient, carlEmail, 'correct horse battery 42');
   assert.equal(retry.status, 403);
   assert.match(String(retry.json.error), /permanently banned/i);
 
   // Registering a new account with the banned email returns 400
-  const newAccount = new TestHttpClient('198.51.100.75', 'SafetyTest/CarlNew');
+  const newAccount = new TestHttpClient(randomTestIp(), 'SafetyTest/CarlNew');
   const newReg = await newAccount.request('/api/auth/register', {
     method: 'POST',
     body: { email: carlEmail, password: 'differentpassword123', username: `newcarl_${sfx}`, displayName: 'New Carl', ageConfirmed: true },

@@ -23,6 +23,9 @@ let seedCompleted = false;
 let seedPromise: Promise<void> | null = null;
 
 export async function ensureSeedData(): Promise<void> {
+  if (process.env.NODE_ENV === 'production' && process.env.SEED_DEMO_DATA !== 'true') {
+    return;
+  }
   if (seedCompleted) return;
   if (seedPromise) return seedPromise;
   seedPromise = runSeed()
@@ -101,7 +104,7 @@ async function runSeed(): Promise<void> {
       username: 'projecty_council',
       displayName: 'Project y Governance',
       role: 'ADMIN',
-      bio: 'Official platform charter, cryptographic security disclosures, and quarterly human moderation transparency notices.',
+      bio: 'Official platform charter, security disclosures, and quarterly human moderation transparency notices.',
       avatarUrl: '/images/avatar_attorney.jpg',
       coverUrl: '/images/cover_civic_hall.jpg',
       location: 'Public Charter',
@@ -454,7 +457,7 @@ async function runSeed(): Promise<void> {
           postId: targetPostId,
           authorUsername: 'nadia_khoury',
           contentAtReportTime: seedPosts[4].content,
-          redactionPolicy: 'PRIVATE_PHONE_AND_DEVICE_METADATA_REDACTED',
+          redactionPolicy: 'PRIVATE_ACCOUNT_AND_DEVICE_METADATA_REDACTED',
         }),
         priority: 'NORMAL',
         status: 'OPEN',

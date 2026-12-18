@@ -8,13 +8,14 @@ import {
   TestHttpClient,
   newTestEmail,
   randomSuffix,
+  randomTestIp,
   registerUser,
   signIn,
   TEST_PASSWORD,
 } from './http-client.ts';
 
 test('Security headers & seeded public feed baseline + performance', async () => {
-  const guest = new TestHttpClient('198.51.100.1', 'Mozilla/5.0 (Macintosh) Safari/605');
+  const guest = new TestHttpClient(randomTestIp(), 'Mozilla/5.0 (Macintosh) Safari/605');
 
   const homeRes = await fetch(`${BASE_URL}/`);
   assert.equal(homeRes.status, 200);
@@ -53,33 +54,33 @@ test('Security headers & seeded public feed baseline + performance', async () =>
 
 test('Auth & core security: registration, CSRF, XSS, SQLi, IDOR, and media upload defenses', async () => {
   const sfx = randomSuffix();
-  const phoneA = new TestHttpClient('198.51.100.10', 'Mozilla/5.0 (iPhone; CPU iPhone OS 17_0) Safari/604');
-  const phoneB = new TestHttpClient('198.51.100.11', 'Mozilla/5.0 (Linux; Android 14) Chrome/120');
+  const clientA = new TestHttpClient(randomTestIp(), 'Mozilla/5.0 (iPhone; CPU iPhone OS 17_0) Safari/604');
+  const clientB = new TestHttpClient(randomTestIp(), 'Mozilla/5.0 (Linux; Android 14) Chrome/120');
 
   // 1-3. Register User A and User B with email/password
-  const userA = await registerUser(phoneA, `alice_${sfx}`, 'Alice Tester');
-  const userB = await registerUser(phoneB, `bob_${sfx}`, 'Bob Tester');
+  const userA = await registerUser(clientA, `alice_${sfx}`, 'Alice Tester');
+  const userB = await registerUser(clientB, `bob_${sfx}`, 'Bob Tester');
 
   // 5. Ordinary user gets 403 on /api/moderation
-  const modTry = await phoneA.request('/api/moderation');
+  const modTry = await clientA.request('/api/moderation');
   assert.equal(modTry.status, 403);
 
   // 6. CSRF protection: missing or tampered X-CSRF-Token or bad Origin rejected with 403
-  const noCsrfPost = await phoneA.request('/api/posts', {
+  const noCsrfPost = await clientA.request('/api/posts', {
     method: 'POST',
     body: { content: 'Should fail without CSRF token' },
     skipCsrf: true,
   });
   assert.equal(noCsrfPost.status, 403);
 
-  const badCsrfPost = await phoneA.request('/api/posts', {
+  const badCsrfPost = await clientA.request('/api/posts', {
     method: 'POST',
     body: { content: 'Should fail with wrong CSRF token' },
     customCsrf: 'tampered-csrf-value',
   });
   assert.equal(badCsrfPost.status, 403);
 
-  const badOriginPost = await phoneA.request('/api/posts', {
+  const badOriginPost = await clientA.request('/api/posts', {
     method: 'POST',
     body: { content: 'Should fail with cross-site Origin' },
     customOrigin: 'https://attacker.evil',
@@ -95,7 +96,7 @@ test('Auth & core security: registration, CSRF, XSS, SQLi, IDOR, and media uploa
     }),
     'attack.svg'
   );
-  const svgRes = await phoneA.request('/api/media/upload', {
+  const svgRes = await clientA.request('/api/media/upload', {
     method: 'POST',
     formData: svgForm,
   });
@@ -107,7 +108,7 @@ test('Auth & core security: registration, CSRF, XSS, SQLi, IDOR, and media uploa
     new Blob(['<svg><script>alert(1)</script></svg>'], { type: 'image/png' }),
     'spoofed.png'
   );
-  const spoofRes = await phoneA.request('/api/media/upload', {
+  const spoofRes = await clientA.request('/api/media/upload', {
     method: 'POST',
     formData: spoofForm,
   });
@@ -123,7 +124,7 @@ test('Auth & core security: registration, CSRF, XSS, SQLi, IDOR, and media uploa
   const goodForm = new FormData();
   goodForm.append('file', new Blob([validPngBytes], { type: 'image/png' }), 'civic.png');
   goodForm.append('altText', 'Verified civic diagram');
-  const goodMediaRes = await phoneA.request('/api/media/upload', {
+  const goodMediaRes = await clientA.request('/api/media/upload', {
     method: 'POST',
     formData: goodForm,
   });
@@ -132,7 +133,7 @@ test('Auth & core security: registration, CSRF, XSS, SQLi, IDOR, and media uploa
 
   // 8. User A creates a post containing XSS-like string and hashtag; verify safely stored as plain text (no execution)
   const xssText = `Debate <script>alert("xss")</script> & #TestCivic_${sfx}`;
-  const createRes = await phoneA.request('/api/posts', {
+  const createRes = await clientA.request('/api/posts', {
     method: 'POST',
     body: { content: xssText, mediaIds: [mediaIdA] },
   });
@@ -140,38 +141,38 @@ test('Auth & core security: registration, CSRF, XSS, SQLi, IDOR, and media uploa
   const postAId = String(createRes.json.id);
 
   // 9. IDOR protection: User B cannot edit or delete User A's post
-  const idorEdit = await phoneB.request(`/api/posts/${postAId}`, {
+  const idorEdit = await clientB.request(`/api/posts/${postAId}`, {
     method: 'PATCH',
     body: { content: 'Hijacked content' },
   });
   assert.equal(idorEdit.status, 403);
 
-  const idorDelete = await phoneB.request(`/api/posts/${postAId}`, {
+  const idorDelete = await clientB.request(`/api/posts/${postAId}`, {
     method: 'DELETE',
   });
   assert.equal(idorDelete.status, 403);
 
   // 10. SQL Injection probes on search & user profile endpoints return clean responses, never 500
-  const sqliSearch = await phoneA.request(
+  const sqliSearch = await clientA.request(
     `/api/search?q=${encodeURIComponent("' OR 1=1; DROP TABLE users;--")}`
   );
   assert.equal(sqliSearch.status, 200);
 
-  const sqliUser = await phoneA.request(
+  const sqliUser = await clientA.request(
     `/api/users/${encodeURIComponent("elena_vance' OR '1'='1")}`
   );
   assert.equal(sqliUser.status, 404);
 
   // 11. Business logic: like / repost / bookmark idempotency & counts + follow/self-follow/block rules
   // Self-follow must be rejected
-  const selfFollow = await phoneA.request(`/api/users/${userA.username}/relation`, {
+  const selfFollow = await clientA.request(`/api/users/${userA.username}/relation`, {
     method: 'POST',
     body: { action: 'FOLLOW' },
   });
   assert.equal(selfFollow.status, 400);
 
   // User B likes post A -> active true, count 1; second toggle -> active false, count 0; third toggle -> active true, count 1
-  const like1 = await phoneB.request(`/api/posts/${postAId}/interact`, {
+  const like1 = await clientB.request(`/api/posts/${postAId}/interact`, {
     method: 'POST',
     body: { type: 'LIKE' },
   });
@@ -179,7 +180,7 @@ test('Auth & core security: registration, CSRF, XSS, SQLi, IDOR, and media uploa
   assert.equal(like1.json.active, true);
   assert.equal(like1.json.count, 1);
 
-  const like2 = await phoneB.request(`/api/posts/${postAId}/interact`, {
+  const like2 = await clientB.request(`/api/posts/${postAId}/interact`, {
     method: 'POST',
     body: { type: 'LIKE' },
   });
@@ -187,14 +188,14 @@ test('Auth & core security: registration, CSRF, XSS, SQLi, IDOR, and media uploa
   assert.equal(like2.json.count, 0);
 
   // User B follows User A, then blocks User A -> block must automatically clear follow relationship
-  const followBtoA = await phoneB.request(`/api/users/${userA.username}/relation`, {
+  const followBtoA = await clientB.request(`/api/users/${userA.username}/relation`, {
     method: 'POST',
     body: { action: 'FOLLOW' },
   });
   assert.equal(followBtoA.status, 200);
   assert.equal(followBtoA.json.following, true);
 
-  const blockBtoA = await phoneB.request(`/api/users/${userA.username}/relation`, {
+  const blockBtoA = await clientB.request(`/api/users/${userA.username}/relation`, {
     method: 'POST',
     body: { action: 'BLOCK' },
   });
@@ -202,21 +203,21 @@ test('Auth & core security: registration, CSRF, XSS, SQLi, IDOR, and media uploa
   assert.equal(blockBtoA.json.blocked, true);
 
   // Blocked user cannot be followed while blocked
-  const followWhileBlocked = await phoneA.request(`/api/users/${userB.username}/relation`, {
+  const followWhileBlocked = await clientA.request(`/api/users/${userB.username}/relation`, {
     method: 'POST',
     body: { action: 'FOLLOW' },
   });
   assert.equal(followWhileBlocked.status, 400);
 
   // Unblock User A
-  const unblockBtoA = await phoneB.request(`/api/users/${userA.username}/relation`, {
+  const unblockBtoA = await clientB.request(`/api/users/${userA.username}/relation`, {
     method: 'POST',
     body: { action: 'BLOCK' },
   });
   assert.equal(unblockBtoA.json.blocked, false);
 
   // User B reports User A's post -> evidence snapshot must exist & contain no phone numbers
-  const reportRes = await phoneB.request('/api/reports', {
+  const reportRes = await clientB.request('/api/reports', {
     method: 'POST',
     body: {
       targetType: 'POST',
@@ -228,46 +229,54 @@ test('Auth & core security: registration, CSRF, XSS, SQLi, IDOR, and media uploa
   assert.equal(reportRes.status, 201);
 
   // User A deletes post A -> subsequent reply or like on deleted post must fail
-  const delPost = await phoneA.request(`/api/posts/${postAId}`, { method: 'DELETE' });
+  const delPost = await clientA.request(`/api/posts/${postAId}`, { method: 'DELETE' });
   assert.equal(delPost.status, 200);
 
-  const likeDeleted = await phoneB.request(`/api/posts/${postAId}/interact`, {
+  const likeDeleted = await clientB.request(`/api/posts/${postAId}/interact`, {
     method: 'POST',
     body: { type: 'LIKE' },
   });
   assert.equal(likeDeleted.status, 400);
 
-  const replyDeleted = await phoneB.request('/api/posts', {
+  const replyDeleted = await clientB.request('/api/posts', {
     method: 'POST',
     body: { content: 'Reply to deleted post', replyToPostId: postAId },
   });
   assert.equal(replyDeleted.status, 400);
 
   // Data export must NOT expose internalNotes
-  const exportRes = await phoneA.request('/api/settings');
+  const exportRes = await clientA.request('/api/settings');
   assert.equal(exportRes.status, 200);
   const exportStr = JSON.stringify(exportRes.json);
   assert.ok(!exportStr.includes('internalNotes'), 'Export leaked moderator internalNotes');
 
   // Cleanup: permanently delete User A and User B and verify sessions immediately invalidated (no ghost sessions)
-  const delA = await phoneA.request('/api/settings', {
+  const wrongPassDelA = await clientA.request('/api/settings', {
     method: 'DELETE',
-    body: { confirmUsername: userA.username },
+    body: { confirmUsername: userA.username, password: 'wrong-password-123' },
+  });
+  assert.equal(wrongPassDelA.status, 403);
+  const stillAuthA = await clientA.request('/api/auth/me');
+  assert.equal(stillAuthA.json.authenticated, true);
+
+  const delA = await clientA.request('/api/settings', {
+    method: 'DELETE',
+    body: { confirmUsername: userA.username, password: TEST_PASSWORD },
   });
   assert.equal(delA.status, 200);
-  const afterDelMeA = await phoneA.request('/api/auth/me');
+  const afterDelMeA = await clientA.request('/api/auth/me');
   assert.equal(afterDelMeA.json.authenticated, false);
 
-  const delB = await phoneB.request('/api/settings', {
+  const delB = await clientB.request('/api/settings', {
     method: 'DELETE',
-    body: { confirmUsername: userB.username },
+    body: { confirmUsername: userB.username, password: TEST_PASSWORD },
   });
   assert.equal(delB.status, 200);
 });
 
 test('Password sign-in and recovery', async () => {
   const sfx = randomSuffix();
-  const client = new TestHttpClient('198.51.100.30', 'Mozilla/5.0 (Windows NT 10.0) Chrome/120');
+  const client = new TestHttpClient(randomTestIp(), 'Mozilla/5.0 (Windows NT 10.0) Chrome/120');
 
   // Register a user first
   const email = newTestEmail();
@@ -284,7 +293,7 @@ test('Password sign-in and recovery', async () => {
   assert.equal(unknownEmail.json.error, 'Email or password is incorrect.');
 
   // Short password on register gives 400
-  const shortPassClient = new TestHttpClient('198.51.100.31', 'TestClient');
+  const shortPassClient = new TestHttpClient(randomTestIp(), 'TestClient');
   const shortPassRes = await shortPassClient.request('/api/auth/register', {
     method: 'POST',
     body: { email: newTestEmail(), password: 'short', username: `short_${sfx}`, displayName: 'Short', ageConfirmed: true },
@@ -292,7 +301,7 @@ test('Password sign-in and recovery', async () => {
   assert.equal(shortPassRes.status, 400);
 
   // Duplicate email register gives 400
-  const dupEmailClient = new TestHttpClient('198.51.100.33', 'TestClient');
+  const dupEmailClient = new TestHttpClient(randomTestIp(), 'TestClient');
   const dupEmailRes = await dupEmailClient.request('/api/auth/register', {
     method: 'POST',
     body: { email, password: TEST_PASSWORD, username: `dup2_${sfx}`, displayName: 'Dup2', ageConfirmed: true },
@@ -301,7 +310,7 @@ test('Password sign-in and recovery', async () => {
   assert.match(String(dupEmailRes.json.error), /already exists/i);
 
   // Duplicate username gives 400
-  const dupUserClient = new TestHttpClient('198.51.100.34', 'TestClient');
+  const dupUserClient = new TestHttpClient(randomTestIp(), 'TestClient');
   const dupUserRes = await dupUserClient.request('/api/auth/register', {
     method: 'POST',
     body: { email: newTestEmail(), password: TEST_PASSWORD, username: user.username, displayName: 'DupUser', ageConfirmed: true },
@@ -310,7 +319,7 @@ test('Password sign-in and recovery', async () => {
   assert.match(String(dupUserRes.json.error), /already taken/i);
 
   // Age gate (ageConfirmed false) gives 400
-  const noAgeClient = new TestHttpClient('198.51.100.35', 'TestClient');
+  const noAgeClient = new TestHttpClient(randomTestIp(), 'TestClient');
   const noAgeRes = await noAgeClient.request('/api/auth/register', {
     method: 'POST',
     body: { email: newTestEmail(), password: TEST_PASSWORD, username: `noage_${sfx}`, displayName: 'NoAge', ageConfirmed: false },
@@ -388,7 +397,7 @@ test('Human Moderation workflow, appeals, and Ghost/Orphan Database Integrity Sc
   // Note: To preserve the seeded moderator phrase across runs, we read/verify ghost integrity
   // via a dedicated test flow without breaking seeded users' usability.
   // First verify our seeded moderator account exists publicly and is protected against ordinary user access.
-  const guest = new TestHttpClient('198.51.100.40', 'Mozilla/5.0');
+  const guest = new TestHttpClient(randomTestIp(), 'Mozilla/5.0');
   const modProf = await guest.request(`/api/users/${SEED_MODERATOR_USERNAME}`);
   assert.equal(modProf.status, 200);
   assert.equal((modProf.json.profile as Record<string, unknown>).role, 'MODERATOR');
@@ -425,7 +434,7 @@ test('Human Moderation workflow, appeals, and Ghost/Orphan Database Integrity Sc
 });
 
 test('Performance: Concurrent feed + search burst stays fast and error-free', async () => {
-  const client = new TestHttpClient('198.51.100.50', 'PerfRunner/1.0');
+  const client = new TestHttpClient(randomTestIp(), 'PerfRunner/1.0');
   const start = performance.now();
   const requests = Array.from({ length: 10 }, (_, idx) =>
     idx % 2 === 0
