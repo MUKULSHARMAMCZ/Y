@@ -22,13 +22,18 @@ export async function POST(req: NextRequest) {
     return jsonError(statusCheck.reason || 'Account restricted.', 403);
   }
 
-  const limited = enforceRateLimit(
+  const limited = await enforceRateLimit(
     req,
     'media_upload',
     RATE_LIMIT_POLICIES.MEDIA_UPLOAD,
     authRes.auth.userId
   );
   if (limited) return limited;
+
+  const contentLength = Number(req.headers.get('content-length') || 0);
+  if (contentLength > 6 * 1024 * 1024) {
+    return jsonError('File is too large. The maximum upload size is 5 MB.', 413);
+  }
 
   let formData: FormData;
   try {

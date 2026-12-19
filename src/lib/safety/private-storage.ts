@@ -1,6 +1,7 @@
 import crypto from 'node:crypto';
 import fs from 'node:fs/promises';
 import path from 'node:path';
+import { getStore, type Store } from '@netlify/blobs';
 
 export type StorageArea = 'media' | 'quarantine' | 'evidence';
 
@@ -17,7 +18,38 @@ export function resolveStoragePath(area: StorageArea, fileName: string): string 
   return target;
 }
 
+let cachedBlobStore: Store | null = null;
+
+function isNetlifyBlobsDriver(): boolean {
+  return process.env.STORAGE_DRIVER === 'netlify-blobs';
+}
+
+function getBlobStore(): Store {
+  if (!cachedBlobStore) {
+    cachedBlobStore = getStore({ name: 'private-storage', consistency: 'strong' });
+  }
+  return cachedBlobStore;
+}
+
+function resolveBlobKey(area: StorageArea, fileName: string): string {
+  if (!fileName || fileName.includes('..') || fileName.includes('/') || fileName.includes('\\') || fileName.startsWith('.')) {
+    throw new Error('Invalid storage path.');
+  }
+  return `${area}/${fileName}`;
+}
+
 export async function writePlainFile(area: StorageArea, fileName: string, data: Buffer): Promise<string> {
+  if (isNetlifyBlobsDriver()) {
+    const key = resolveBlobKey(area, fileName);
+    const body = new Uint8Array(data).buffer;
+    const result = await getBlobStore().set(key, body, { onlyIfNew: true });
+    if (!result.modified) {
+      const err: NodeJS.ErrnoException = new Error(`File already exists: ${key}`);
+      err.code = 'EEXIST';
+      throw err;
+    }
+    return key;
+  }
   const target = resolveStoragePath(area, fileName);
   await fs.mkdir(path.dirname(target), { recursive: true });
   await fs.writeFile(target, data, { flag: 'wx' });
@@ -25,10 +57,25 @@ export async function writePlainFile(area: StorageArea, fileName: string, data: 
 }
 
 export async function readPlainFile(area: StorageArea, fileName: string): Promise<Buffer> {
+  if (isNetlifyBlobsDriver()) {
+    const key = resolveBlobKey(area, fileName);
+    const data = await getBlobStore().get(key, { type: 'arrayBuffer' });
+    if (!data) {
+      const err: NodeJS.ErrnoException = new Error(`File not found: ${key}`);
+      err.code = 'ENOENT';
+      throw err;
+    }
+    return Buffer.from(data);
+  }
   return fs.readFile(resolveStoragePath(area, fileName));
 }
 
 export async function removeFile(area: StorageArea, fileName: string): Promise<void> {
+  if (isNetlifyBlobsDriver()) {
+    const key = resolveBlobKey(area, fileName);
+    await getBlobStore().delete(key);
+    return;
+  }
   await fs.rm(resolveStoragePath(area, fileName), { force: true });
 }
 

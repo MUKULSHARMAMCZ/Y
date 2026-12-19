@@ -11,7 +11,7 @@ const ForgotSchema = z.object({
 export async function POST(req: NextRequest) {
   if (!verifyCsrfToken(req)) return jsonError('Invalid request origin.', 403);
 
-  const limited = enforceRateLimit(req, 'password_forgot', RATE_LIMIT_POLICIES.PASSWORD_FORGOT);
+  const limited = await enforceRateLimit(req, 'password_forgot', RATE_LIMIT_POLICIES.PASSWORD_FORGOT);
   if (limited) return limited;
 
   const bodyRes = await parseJsonBody<unknown>(req, 4 * 1024);
@@ -22,7 +22,7 @@ export async function POST(req: NextRequest) {
   }
 
   const email = parsed.data.email.trim().toLowerCase();
-  const limitedEmail = enforceRateLimit(req, 'password_forgot_email', RATE_LIMIT_POLICIES.PASSWORD_FORGOT, email);
+  const limitedEmail = await enforceRateLimit(req, 'password_forgot_email', RATE_LIMIT_POLICIES.PASSWORD_FORGOT, email);
   if (limitedEmail) return limitedEmail;
 
   await requestPasswordReset({ req, email: parsed.data.email });

@@ -1,7 +1,7 @@
 import crypto from 'node:crypto';
 import { and, desc, eq, gt, gte, isNull, lte, ne } from 'drizzle-orm';
 import { cookies } from 'next/headers';
-import { NextRequest } from 'next/server';
+import { after, NextRequest } from 'next/server';
 import { db } from '../db/index.ts';
 import { devices, passwordResetTokens, profiles, sessions, users } from '../db/schema.ts';
 import {
@@ -50,10 +50,14 @@ export function extractRequestMeta(req: NextRequest): {
   browser: string;
   platform: string;
 } {
+  const trustedHeader = process.env.TRUSTED_CLIENT_IP_HEADER?.trim().toLowerCase();
+  const trustedIp = trustedHeader ? req.headers.get(trustedHeader)?.trim() : undefined;
   const forwarded = req.headers.get('x-forwarded-for');
-  const ipAddress = forwarded
-    ? forwarded.split(',')[0].trim()
-    : req.headers.get('x-real-ip') || '127.0.0.1';
+  const ipAddress =
+    trustedIp ||
+    (forwarded
+      ? forwarded.split(',')[0].trim()
+      : req.headers.get('x-real-ip') || '127.0.0.1');
   const userAgent = req.headers.get('user-agent') || 'Unknown Browser';
 
   let browser = 'Web Browser';
@@ -552,8 +556,12 @@ export async function requestPasswordReset(params: { req: NextRequest; email: st
 
   const resetLink = `${baseUrl}/auth/reset?token=${encodeURIComponent(rawToken)}`;
 
-  void sendEmail({ to: email, ...buildPasswordResetEmail(resetLink) }).catch((error) => {
-    console.error('Password reset email failed:', error);
+  after(async () => {
+    try {
+      await sendEmail({ to: email, ...buildPasswordResetEmail(resetLink) });
+    } catch (error) {
+      console.error('Password reset email failed:', error);
+    }
   });
 
   await recordAuditLog({

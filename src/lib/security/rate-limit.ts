@@ -1,3 +1,7 @@
+import { db } from '../../db/index.ts';
+import { rateLimitBuckets } from '../../db/schema.ts';
+import { sql } from 'drizzle-orm';
+
 export interface RateLimitPolicy {
   limit: number;
   windowMs: number;
@@ -118,5 +122,52 @@ export function resetRateLimits(prefix?: string): void {
     if (key.startsWith(prefix)) {
       store.delete(key);
     }
+  }
+}
+
+export async function checkSharedRateLimit(
+  key: string,
+  policy: RateLimitPolicy,
+  now = Date.now()
+): Promise<RateLimitResult> {
+  const nowDate = new Date(now);
+  const resetAtDate = new Date(now + policy.windowMs);
+
+  try {
+    const result = await db
+      .insert(rateLimitBuckets)
+      .values({
+        key,
+        count: 1,
+        resetAt: resetAtDate,
+      })
+      .onConflictDoUpdate({
+        target: rateLimitBuckets.key,
+        set: {
+          count: sql`CASE WHEN ${rateLimitBuckets.resetAt} <= ${nowDate} THEN 1 ELSE ${rateLimitBuckets.count} + 1 END`,
+          resetAt: sql`CASE WHEN ${rateLimitBuckets.resetAt} <= ${nowDate} THEN ${resetAtDate} ELSE ${rateLimitBuckets.resetAt} END`,
+        },
+      })
+      .returning({ count: rateLimitBuckets.count, resetAt: rateLimitBuckets.resetAt });
+
+    const { count, resetAt } = result[0];
+    const resetAtMs = resetAt.getTime();
+    const allowed = count <= policy.limit;
+    const remaining = Math.max(0, policy.limit - count);
+    const retryAfterSeconds = allowed
+      ? 0
+      : Math.max(1, Math.ceil((resetAtMs - now) / 1000));
+
+    // Housekeeping: ~1 in 200 calls, delete expired rows older than 1 hour
+    if (Math.random() < 0.005) {
+      db.delete(rateLimitBuckets)
+        .where(sql`${rateLimitBuckets.resetAt} < ${new Date(now - 3600_000)}`)
+        .catch(() => {});
+    }
+
+    return { allowed, remaining, resetAt: resetAtMs, retryAfterSeconds };
+  } catch (error) {
+    console.error('Rate limit store unavailable, using memory fallback:', error);
+    return checkRateLimit(key, policy, now);
   }
 }

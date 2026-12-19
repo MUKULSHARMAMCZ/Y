@@ -24,7 +24,7 @@ export async function POST(
   const authRes = await requireAuth(req);
   if ('response' in authRes) return authRes.response;
 
-  const limited = enforceRateLimit(
+  const limited = await enforceRateLimit(
     req,
     'relation',
     RATE_LIMIT_POLICIES.GENERAL_MUTATION,

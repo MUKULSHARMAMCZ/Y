@@ -12,7 +12,7 @@ const ResetSchema = z.object({
 export async function POST(req: NextRequest) {
   if (!verifyCsrfToken(req)) return jsonError('Invalid request origin.', 403);
 
-  const limited = enforceRateLimit(req, 'password_reset', RATE_LIMIT_POLICIES.PASSWORD_RESET);
+  const limited = await enforceRateLimit(req, 'password_reset', RATE_LIMIT_POLICIES.PASSWORD_RESET);
   if (limited) return limited;
 
   const bodyRes = await parseJsonBody<unknown>(req, 4 * 1024);

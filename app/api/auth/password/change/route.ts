@@ -19,7 +19,7 @@ export async function POST(req: NextRequest) {
   if ('response' in authRes) return authRes.response;
   const auth = authRes.auth;
 
-  const limited = enforceRateLimit(req, 'password_change', RATE_LIMIT_POLICIES.PASSWORD_CHANGE, auth.userId);
+  const limited = await enforceRateLimit(req, 'password_change', RATE_LIMIT_POLICIES.PASSWORD_CHANGE, auth.userId);
   if (limited) return limited;
 
   const bodyRes = await parseJsonBody<unknown>(req, 4 * 1024);

@@ -6,7 +6,7 @@ import {
   type AuthenticatedContext,
 } from '../services/auth.service.ts';
 import {
-  checkRateLimit,
+  checkSharedRateLimit,
   type RateLimitPolicy,
 } from './security/rate-limit.ts';
 
@@ -22,15 +22,15 @@ export function jsonError(message: string, status = 400, extra?: Record<string, 
   );
 }
 
-export function enforceRateLimit(
+export async function enforceRateLimit(
   req: NextRequest,
   bucketPrefix: string,
   policy: RateLimitPolicy,
   customSubject?: string
-): NextResponse | null {
+): Promise<NextResponse | null> {
   const { ipAddress } = extractRequestMeta(req);
   const subject = customSubject || ipAddress;
-  const result = checkRateLimit(`${bucketPrefix}:${subject}`, policy);
+  const result = await checkSharedRateLimit(`${bucketPrefix}:${subject}`, policy);
   if (!result.allowed) {
     return NextResponse.json(
       {

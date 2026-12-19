@@ -8,11 +8,14 @@
     "start": "next start",
     "lint": "eslint .",
     "clean": "next clean",
-    "admin:grant": "tsx scripts/grant-admin-role.ts"
+    "admin:grant": "tsx scripts/grant-admin-role.ts",
+    "db:generate": "drizzle-kit generate --config src/db/drizzle.config.ts",
+    "db:migrate": "drizzle-kit migrate --config src/db/drizzle.config.ts"
   },
   "dependencies": {
     "@electric-sql/pglite": "^0.6.1",
     "@hookform/resolvers": "^5.2.1",
+    "@netlify/blobs": "^11.1.15",
     "@types/pg": "^8.23.1",
     "autoprefixer": "^10.4.21",
     "class-variance-authority": "^0.7.1",

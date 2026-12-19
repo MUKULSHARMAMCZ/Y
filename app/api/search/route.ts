@@ -10,7 +10,7 @@ import { ensureSeedData } from '../../../src/services/seed.service.ts';
 
 export async function GET(req: NextRequest) {
   await ensureSeedData();
-  const limited = enforceRateLimit(req, 'search', RATE_LIMIT_POLICIES.SEARCH);
+  const limited = await enforceRateLimit(req, 'search', RATE_LIMIT_POLICIES.SEARCH);
   if (limited) return limited;
 
   const q = req.nextUrl.searchParams.get('q')?.trim() || '';

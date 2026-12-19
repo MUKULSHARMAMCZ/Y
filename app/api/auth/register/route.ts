@@ -15,7 +15,7 @@ const RegisterSchema = z.object({
 export async function POST(req: NextRequest) {
   if (!verifyCsrfToken(req)) return jsonError('Invalid request origin.', 403);
 
-  const limited = enforceRateLimit(req, 'auth_register', RATE_LIMIT_POLICIES.AUTH_REGISTER);
+  const limited = await enforceRateLimit(req, 'auth_register', RATE_LIMIT_POLICIES.AUTH_REGISTER);
   if (limited) return limited;
 
   const bodyRes = await parseJsonBody<unknown>(req, 4 * 1024);

@@ -1,7 +1,7 @@
 import crypto from 'node:crypto';
 
 export const MAX_IMAGE_BYTES = 5 * 1024 * 1024; // 5 MB
-export const MAX_VIDEO_BYTES = 25 * 1024 * 1024; // 25 MB
+export const MAX_VIDEO_BYTES = 5 * 1024 * 1024; // 5 MB: serverless request bodies are capped near 6 MB
 
 export interface ValidatedMediaResult {
   valid: boolean;

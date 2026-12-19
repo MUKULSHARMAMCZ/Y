@@ -32,7 +32,7 @@ export async function POST(req: NextRequest) {
   const authRes = await requireAuth(req);
   if ('response' in authRes) return authRes.response;
 
-  const limited = enforceRateLimit(
+  const limited = await enforceRateLimit(
     req,
     'report_submit',
     RATE_LIMIT_POLICIES.REPORT_SUBMIT,
